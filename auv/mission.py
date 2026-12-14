@@ -1,0 +1,220 @@
+"""Timed qualification run as a small state machine.
+
+    COUNTDOWN -> ARM -> DESCEND -> FORWARD1 -> STOP1 -> TURN -> FORWARD2 -> STOP2 -> DONE
+                  any state, any safety fault ----------------------------------> ABORT
+
+Depth hold and heading hold run in every state after ARM. Each state only
+changes the forward thrust or the heading setpoint. With the default
+"autopilot" modes, ArduSub (ALT_HOLD) closes both loops and we send it the
+ramped depth target and the heading target every tick; in "companion" mode the
+PIDs in control.py close them here. DONE and ABORT both
+cut thrust and disarm; the vehicle is positively buoyant and floats up.
+"""
+from __future__ import annotations
+
+import csv
+import os
+import time
+
+from .config import Config
+from .control import DepthController, HeadingController, wrap180
+
+FINISHED = ("DONE", "ABORT")
+
+
+class QualificationMission:
+    def __init__(self, cfg: Config, vehicle, log=print, csv_path: str | None = None):
+        self.cfg, self.v, self.log = cfg, vehicle, log
+        self.depth = DepthController(cfg.depth)
+        self.heading = HeadingController(cfg.heading)
+        self.state = "COUNTDOWN"
+        self.state_t = 0.0
+        self.t0 = None            # mission start (GO)
+        self.arm_t = None         # time we armed
+        self.last_t = None
+        self.reason = ""
+        self.stop_requested = False   # set by the signal handler
+        self.base_heading = None
+        self.settle_since = None
+        self.fwd = 0.0
+        self._csv = None
+        if csv_path:
+            os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
+            self._csv_fh = open(csv_path, "w", newline="")
+            self._csv = csv.writer(self._csv_fh)
+            self._csv.writerow(["t", "state", "depth", "depth_sp", "bar30_depth", "heading",
+                                "heading_sp", "fwd", "vert", "yaw", "roll", "pitch", "armed", "mode"])
+
+    # ------------------------------------------------------------------
+    def _enter(self, state: str, now: float) -> None:
+        self.log(f"[{now - self.t0:6.1f}s] {self.state} -> {state}")
+        self.state, self.state_t, self.settle_since = state, now, None
+
+    def abort(self, reason: str, now: float) -> None:
+        if self.state in FINISHED:
+            return
+        self.reason = reason
+        self.log(f"ABORT: {reason}")
+        self._enter("ABORT", now)
+        self.v.disarm()
+
+    def _safety(self, now: float) -> str | None:
+        c, s = self.cfg.safety, self.v.state
+        if self.stop_requested:
+            return "operator stop (signal)"
+        if os.path.exists(c.kill_file):
+            return f"kill file {c.kill_file} present"
+        if self.state == "COUNTDOWN":
+            return None
+        if now - s.hb_t > c.heartbeat_timeout_s:
+            return "lost Pixhawk heartbeat"
+        if now - s.depth_t > c.sensor_timeout_s:
+            return "depth sensor stale"
+        if now - s.att_t > c.sensor_timeout_s:
+            return "attitude stale"
+        if self.arm_t is not None and not s.armed and now - self.arm_t > 1.0:
+            return "vehicle disarmed (physical kill switch or autopilot failsafe)"
+        if s.depth > c.max_depth_m:
+            return f"depth {s.depth:.2f} m beyond max {c.max_depth_m} m"
+        if abs(s.roll) > c.max_tilt_deg or abs(s.pitch) > c.max_tilt_deg:
+            return f"tilt roll {s.roll:.0f} pitch {s.pitch:.0f} beyond {c.max_tilt_deg}"
+        if self.arm_t is not None and now - self.arm_t > self.cfg.mission.mission_timeout_s:
+            return "mission timeout"
+        return None
+
+    # ------------------------------------------------------------------
+    def step(self, now: float) -> str:
+        """Run one control tick. Returns the current state."""
+        if self.t0 is None:
+            self.t0 = self.state_t = self.last_t = now
+            self.log(f"GO received. Arming in {self.cfg.mission.start_delay_s:.0f}s. "
+                     f"Kill: Ctrl-C or `touch {self.cfg.safety.kill_file}`")
+        if self.state in FINISHED:
+            return self.state
+        dt = max(1e-3, min(0.2, now - self.last_t))
+        self.last_t = now
+        m, s = self.cfg.mission, self.v.state
+
+        fault = self._safety(now)
+        if fault:
+            self.abort(fault, now)
+            return self.state
+
+        elapsed = now - self.state_t
+
+        if self.state == "COUNTDOWN":
+            self.v.neutral()
+            if elapsed >= m.start_delay_s:
+                self._enter("ARM", now)
+            return self.state
+
+        if self.state == "ARM":
+            if not self.v.set_mode(self.cfg.flight_mode):
+                self.abort(f"could not set mode {self.cfg.flight_mode} "
+                           "(ALT_HOLD needs a healthy depth sensor)", now)
+                return self.state
+            if not self.v.arm(self.cfg.safety.arm_timeout_s):
+                self.abort("arming refused by autopilot (check its pre-arm messages)", now)
+                return self.state
+            self.arm_t = now
+            self.base_heading = s.heading
+            self.heading.hold(s.heading)
+            self.depth.reset(max(0.0, s.depth))
+            self.log(f"armed. base heading {s.heading:.1f} deg, target depth {self.depth.target:.2f} m")
+            self._enter("DESCEND", now)
+            return self.state
+
+        # --- states with active depth + heading hold ---
+        self.fwd = 0.0
+        if self.state == "DESCEND":
+            if self.depth.at_depth(s.depth):
+                self.settle_since = self.settle_since or now
+                if now - self.settle_since >= self.cfg.depth.settle_s:
+                    self._enter("FORWARD1", now)
+            else:
+                self.settle_since = None
+            if elapsed > m.descend_timeout_s and self.state == "DESCEND":
+                self.abort("did not reach target depth in time", now)
+                return self.state
+
+        elif self.state == "FORWARD1":
+            self.fwd = m.forward_power
+            if elapsed >= m.forward1_s:
+                self._enter("STOP1", now)
+
+        elif self.state == "STOP1":
+            if elapsed >= m.stop_s:
+                sign = 1.0 if m.turn_direction == "cw" else -1.0
+                goal = self.heading.turn_by(sign * m.turn_deg, m.turn_rate_dps)
+                self.log(f"turning {m.turn_direction} to {goal:.1f} deg")
+                self._enter("TURN", now)
+
+        elif self.state == "TURN":
+            if self.heading.at_goal(s.heading):
+                self.settle_since = self.settle_since or now
+                if now - self.settle_since >= m.turn_settle_s:
+                    self._enter("FORWARD2", now)
+            else:
+                self.settle_since = None
+            if self.state == "TURN" and elapsed > m.turn_timeout_s:
+                # Don't abort: the turn is probably close. Log it and carry on with the run.
+                err = wrap180(self.heading.setpoint - s.heading)
+                # The heading loop keeps chasing the turn goal during FORWARD2.
+                self.log(f"turn timeout, heading error {err:.1f} deg; continuing")
+                self._enter("FORWARD2", now)
+
+        elif self.state == "FORWARD2":
+            self.fwd = m.forward_power
+            if elapsed >= m.forward2_s:
+                self._enter("STOP2", now)
+
+        elif self.state == "STOP2":
+            if elapsed >= m.final_stop_s:
+                self._enter("DONE", now)
+                self.log("run complete; disarming (vehicle floats up)")
+                self.v.disarm()
+                return self.state
+
+        if self.cfg.depth.mode == "autopilot":
+            vert = 0.0     # z neutral: ArduSub holds the target we send
+            self.v.send_depth_target(self.depth.advance(s.depth, dt))
+        else:
+            vert = self.depth.update(s.depth, s.depth_rate, dt)
+        if self.cfg.heading.mode == "autopilot":
+            yaw = 0.0      # r neutral: ArduSub holds the heading target we send
+            self.heading.advance(s.heading, dt)
+            self.v.send_heading_target(self.heading.setpoint)
+        else:
+            yaw = self.heading.update(s.heading, s.yaw_rate, dt)
+        self.v.send_control(forward=self.fwd, vertical_down=vert, yaw=yaw)
+        if self._csv:
+            self._csv.writerow([f"{now - self.t0:.3f}", self.state, f"{s.depth:.3f}",
+                                f"{self.depth.setpoint:.3f}", f"{s.bar30_depth:.3f}",
+                                f"{s.heading:.1f}", f"{self.heading.setpoint:.1f}",
+                                f"{self.fwd:.2f}", f"{vert:.3f}", f"{yaw:.3f}",
+                                f"{s.roll:.1f}", f"{s.pitch:.1f}", int(s.armed), s.mode])
+        return self.state
+
+    def close(self) -> None:
+        if self._csv:
+            self._csv_fh.close()
+
+
+def run_loop(mission: QualificationMission, vehicle, hz: float,
+             clock=time.monotonic, sleep=time.sleep) -> str:
+    """Fixed-rate loop. Always leaves the vehicle disarmed, whatever happens."""
+    period = 1.0 / hz
+    try:
+        while True:
+            t = clock()
+            vehicle.poll()
+            if mission.step(clock()) in FINISHED:
+                break
+            sleep(max(0.0, period - (clock() - t)))
+    except BaseException as exc:  # includes KeyboardInterrupt
+        mission.abort(f"exception: {exc!r}", clock())
+        raise
+    finally:
+        vehicle.disarm()
+        mission.close()
+    return mission.state

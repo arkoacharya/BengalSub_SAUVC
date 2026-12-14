@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Run output (telemetry CSVs and logs written on the vehicle)
+logs/
+*.tlog
+*.bin
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Local overrides and secrets: never commit
+config.local.toml
+.env

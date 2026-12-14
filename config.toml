@@ -1,0 +1,84 @@
+# AUV qualification run: every tunable number lives here.
+# Values marked GUESS are starting points, not measured. Tune them in the pool.
+
+[link]
+# Pixhawk 6X over USB shows up as /dev/ttyACM0 on the Jetson or Pi. A stable name
+# that survives replugging: ls /dev/serial/by-id/  (e.g. "/dev/serial/by-id/usb-ArduPilot_Pixhawk6X_...-if00")
+# If you use BlueOS / mavlink-router instead, use e.g. "udpin:0.0.0.0:14550".
+url = "/dev/ttyACM0"
+baud = 115200
+# Which MAVLink message carries the raw Bar30 pressure. With depth.mode =
+# "autopilot" this is only logged (ArduSub reads the Bar30 itself); with
+# "companion" it is the depth source for our own PID.
+# "auto": the Pixhawk 6X has two internal barometers, so ArduSub reports the
+#   external Bar30 as the third one, SCALED_PRESSURE3. Auto uses it and refuses
+#   to start if it is missing (it never falls back to an in-hull barometer).
+# Or set it explicitly: "SCALED_PRESSURE", "SCALED_PRESSURE2", "SCALED_PRESSURE3".
+# `python3 tools/check_link.py --find-bar30` tells you which one it is.
+pressure_msg = "auto"
+# The ArduSub flight mode follows from depth.mode: ALT_HOLD (autopilot) or STABILIZE (companion).
+# 255 = acts as the GCS. ArduSub only accepts MANUAL_CONTROL from SYSID_MYGCS
+# (default 255), and its GCS failsafe watches this heartbeat.
+source_system = 255
+source_component = 191
+
+[depth]
+# "autopilot": ArduSub ALT_HOLD holds depth itself (400 Hz, Bar30). We send it the
+#   ramped target below and read depth back. Tune it with ArduSub's PSC_POSZ_P,
+#   PSC_VELZ_P and PSC_ACCZ_P/I parameters, not with the gains here.
+# "companion": ArduSub STABILIZE; our PID below (kp..hover_bias) drives the vertical thrusters.
+mode = "autopilot"
+water_density = 997.0          # kg/m^3, fresh-water pool
+target_m = 0.45                # hull centre depth; gate bottom bar is ~1.0 m
+descent_rate_mps = 0.15        # setpoint ramps down at this rate (no overshoot dive)
+tolerance_m = 0.07             # "at depth" band
+settle_s = 2.0                 # must stay in band this long before moving on
+# --- used only when mode = "companion" ---
+kp = 1.6                       # GUESS  output per metre of error
+ki = 0.25                      # GUESS
+kd = 0.9                       # GUESS  (on measured depth rate)
+i_limit = 0.3                  # max integrator contribution
+max_out = 0.6                  # clamp, fraction of full vertical thrust
+hover_bias = 0.0               # GUESS  feed-forward; + pushes down. Use to cancel buoyancy.
+
+[heading]
+# Heading straightening. Both modes use the Pixhawk's own heading (ATTITUDE yaw).
+# At arming the current heading is locked; it is held on both legs and swept
+# 180 deg (turn_direction) for the turn.
+# "autopilot": we send the heading target (SET_ATTITUDE_TARGET); ArduSub ALT_HOLD
+#   holds it at 400 Hz. Needs depth.mode = "autopilot". Tune with ATC_ANG_YAW_P / ATC_RAT_YAW_*.
+# "companion": our PID below sends yaw through MANUAL_CONTROL. Note ArduSub's
+#   joystick gain (JS_GAIN_DEFAULT) and the yaw dead zone shrink small corrections.
+mode = "autopilot"
+# --- PID used only when mode = "companion" ---
+kp = 0.012                     # GUESS  output per degree of error
+ki = 0.003                     # GUESS  removes steady drift from current / thruster mismatch
+kd = 0.004                     # GUESS  (on measured yaw rate, deg/s)
+rate_ff = 0.015                # GUESS  yaw output per deg/s of commanded turn rate (~1 / max yaw rate)
+i_limit = 0.15
+max_out = 0.5
+tolerance_deg = 5.0            # "turn finished" band (both modes)
+
+[mission]
+start_delay_s = 10.0           # after GO: time to let go of the vehicle at the wall
+descend_timeout_s = 25.0       # abort if depth not reached in this time
+forward1_s = 15.0
+forward_power = 0.5            # GUESS  MANUAL_CONTROL x / 1000. ArduSub scales it by its joystick gain (JS_GAIN_DEFAULT)
+stop_s = 3.0                   # coast to a stop between legs
+turn_deg = 180.0
+turn_direction = "cw"          # "cw" (right) or "ccw". The video rule asks for clockwise.
+turn_rate_dps = 30.0           # heading setpoint sweeps at this rate
+turn_settle_s = 1.0
+turn_timeout_s = 20.0
+forward2_s = 15.0
+final_stop_s = 2.0
+mission_timeout_s = 100.0      # hard stop for the whole run, from arming
+
+[safety]
+kill_file = "/tmp/auv_kill"    # `touch /tmp/auv_kill` stops the run at once
+sensor_timeout_s = 1.0         # depth or attitude older than this -> abort
+heartbeat_timeout_s = 3.0      # no Pixhawk heartbeat this long -> abort
+max_depth_m = 1.0              # deeper than this -> abort: the gate's bottom bar is ~1.0 m down
+max_tilt_deg = 45.0            # roll or pitch beyond this -> abort
+arm_timeout_s = 5.0
+loop_hz = 20.0

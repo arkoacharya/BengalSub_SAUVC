@@ -1,0 +1,221 @@
+"""Offline tests: mission logic + safety paths against the simulator.
+Run from the auv folder:  python3 -m unittest discover -s tests -v
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from auv.config import Config, load                       # noqa: E402
+from auv.control import wrap180                            # noqa: E402
+from auv.mission import QualificationMission, run_loop     # noqa: E402
+from auv.sim import SimClock, SimVehicle                   # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def make(cfg=None, **sim_kw):
+    cfg = cfg or load(os.path.join(HERE, "..", "config.toml"))
+    cfg.safety.kill_file = os.path.join(tempfile.mkdtemp(), "kill")
+    clock = SimClock()
+    v = SimVehicle(clock, log=lambda *_: None, **sim_kw)
+    mission = QualificationMission(cfg, v, log=lambda *_: None)
+    return cfg, clock, v, mission
+
+
+def run_with_hook(cfg, clock, v, mission, hook=None, max_s=300):
+    """Step manually so a test can inject faults; records a trace."""
+    trace = []
+    end = clock() + max_s
+    while clock() < end:
+        v.poll()
+        st = mission.step(clock())
+        trace.append((clock() - mission.t0, st, v.state.depth, v.state.heading, v.state.armed))
+        if st in ("DONE", "ABORT"):
+            break
+        if hook:
+            hook(clock() - mission.t0, st)
+        clock.sleep(1 / cfg.safety.loop_hz)
+    v.disarm()
+    return trace
+
+
+class TestControlMath(unittest.TestCase):
+    def test_wrap(self):
+        self.assertAlmostEqual(wrap180(190), -170)
+        self.assertAlmostEqual(wrap180(-190), 170)
+        self.assertAlmostEqual(wrap180(180), 180)
+        self.assertAlmostEqual(wrap180(359 - 1), -2)
+
+
+class TestMission(unittest.TestCase):
+    def test_full_run_cw(self):
+        cfg, clock, v, m = make()
+        trace = run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertFalse(v.state.armed)
+        # never armed during the countdown
+        self.assertTrue(all(not armed for t, st, *_x, armed in trace if st == "COUNTDOWN"))
+        # once at depth: never near the surface, never too deep
+        legs = [d for t, st, d, h, a in trace if st in ("FORWARD1", "STOP1", "TURN", "FORWARD2", "STOP2")]
+        self.assertGreater(min(legs), cfg.depth.target_m - 0.1)
+        self.assertLess(max(legs), cfg.depth.target_m + 0.1)
+        # turned clockwise by ~180
+        turned, prev = 0.0, None
+        for t, st, d, h, a in trace:
+            if prev is not None and st == "TURN":
+                turned += wrap180(h - prev)
+            prev = h
+        self.assertGreater(turned, 150)
+        self.assertLess(abs(wrap180(v.state.heading - (m.base_heading + 180))), 10)
+        # both forward legs last their configured time
+        for leg, dur in (("FORWARD1", cfg.mission.forward1_s), ("FORWARD2", cfg.mission.forward2_s)):
+            ts = [t for t, st, *_ in trace if st == leg]
+            self.assertAlmostEqual(ts[-1] - ts[0], dur, delta=0.15)
+
+    def test_autopilot_mode_keeps_pilot_z_neutral(self):
+        # ALT_HOLD treats any non-neutral z as pilot input and drops our depth target.
+        cfg, clock, v, m = make()
+        self.assertEqual(cfg.flight_mode, "ALT_HOLD")
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertTrue(all(z == 0.0 for z in v.sent_z))
+        self.assertAlmostEqual(v.depth_target, cfg.depth.target_m)
+        self.assertIsNotNone(v.heading_target)
+
+    def test_companion_mode_full_run(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.depth.mode = cfg.heading.mode = "companion"
+        cfg.validate()
+        self.assertEqual(cfg.flight_mode, "STABILIZE")
+        cfg, clock, v, m = make(cfg)
+        trace = run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertIsNone(v.depth_target)
+        legs = [d for t, st, d, h, a in trace if st in ("FORWARD1", "TURN", "FORWARD2")]
+        self.assertLess(max(abs(d - cfg.depth.target_m) for d in legs), 0.1)
+        self.assertLess(abs(wrap180(v.state.heading - (m.base_heading + 180))), 10)
+
+    def test_companion_depth_with_autopilot_heading_mix(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.depth.mode = "companion"
+        with self.assertRaises(ValueError):
+            cfg.validate()   # SET_ATTITUDE_TARGET is only honoured in ALT_HOLD
+        cfg.heading.mode = "companion"
+        cfg.depth.mode = "autopilot"
+        cfg.validate()       # ALT_HOLD depth + our own heading PID is allowed
+        cfg, clock, v, m = make(cfg)
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+
+    def test_ccw_turn(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.mission.turn_direction = "ccw"
+        cfg, clock, v, m = make(cfg)
+        trace = run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        turned, prev = 0.0, None
+        for t, st, d, h, a in trace:
+            if prev is not None and st == "TURN":
+                turned += wrap180(h - prev)
+            prev = h
+        self.assertLess(turned, -150)
+
+    def test_kill_file_aborts_and_disarms(self):
+        cfg, clock, v, m = make()
+        def hook(t, st):
+            if st == "FORWARD1":
+                open(cfg.safety.kill_file, "w").close()
+        run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "ABORT")
+        self.assertIn("kill file", m.reason)
+        self.assertFalse(v.state.armed)
+
+    def test_kill_file_during_countdown_never_arms(self):
+        cfg, clock, v, m = make()
+        def hook(t, st):
+            if t > 2:
+                open(cfg.safety.kill_file, "w").close()
+        trace = run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "ABORT")
+        self.assertFalse(any(a for *_x, a in trace))
+
+    def test_signal_stop(self):
+        cfg, clock, v, m = make()
+        def hook(t, st):
+            if st == "TURN":
+                m.stop_requested = True
+        run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "ABORT")
+        self.assertFalse(v.state.armed)
+
+    def test_lost_pixhawk_link_aborts(self):
+        cfg, clock, v, m = make()
+        def hook(t, st):
+            if st == "FORWARD2":
+                v.alive = False
+        run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "ABORT")
+        self.assertTrue("heartbeat" in m.reason or "stale" in m.reason, m.reason)
+        self.assertFalse(v.state.armed)
+
+    def test_arm_refused(self):
+        cfg, clock, v, m = make()
+        v.arm_ok = False
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "ABORT")
+        self.assertIn("arming", m.reason)
+
+    def test_external_disarm_detected(self):
+        cfg, clock, v, m = make()
+        def hook(t, st):
+            if st == "FORWARD1":
+                v.state.armed = False
+        run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "ABORT")
+        self.assertIn("disarmed", m.reason)
+
+    def test_too_deep_aborts(self):
+        cfg, clock, v, m = make(buoyancy=-0.5)   # negatively buoyant: sinks
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "ABORT")
+        self.assertFalse(v.state.armed)
+
+    def test_mission_timeout(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.mission.mission_timeout_s = 35
+        cfg, clock, v, m = make(cfg)
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "ABORT")
+        self.assertIn("timeout", m.reason)
+
+    def test_exception_in_loop_disarms(self):
+        cfg, clock, v, m = make()
+        calls = {"n": 0}
+        orig = v.poll
+        def bad_poll():
+            calls["n"] += 1
+            if calls["n"] > 400:
+                raise RuntimeError("serial unplugged")
+            orig()
+        v.poll = bad_poll
+        with self.assertRaises(RuntimeError):
+            run_loop(m, v, cfg.safety.loop_hz, clock=clock, sleep=clock.sleep)
+        self.assertEqual(m.state, "ABORT")
+        self.assertFalse(v.state.armed)
+
+    def test_config_rejects_typos(self):
+        path = os.path.join(tempfile.mkdtemp(), "c.toml")
+        with open(path, "w") as fh:
+            fh.write("[depth]\ntarget_mm = 0.5\n")
+        with self.assertRaises(ValueError):
+            load(path)
+
+    def test_defaults_match_file(self):
+        self.assertEqual(Config().depth.target_m, load(os.path.join(HERE, "..", "config.toml")).depth.target_m)
+
+
+if __name__ == "__main__":
+    unittest.main()
