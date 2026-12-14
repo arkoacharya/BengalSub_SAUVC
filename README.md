@@ -67,6 +67,7 @@ auv/sim.py          crude simulated vehicle (also imitates ALT_HOLD) for offline
 auv/config.py       loads config.toml, rejects typos and unsafe combinations
 config.toml         every number: depth, gains, durations, power, timeouts
 tools/check_link.py bench check, never arms
+tools/set_motor_outputs.py  moves thrusters to Pixhawk outputs 3-10 (writes params only with --apply)
 tests/              offline tests (simulator + fake-ArduSub MAVLink loopback)
 ```
 
@@ -79,11 +80,12 @@ later (link, depth, heading, mission) if vision needs it for the finals.
 1. Flash the current stable **ArduSub**. Set the frame to **Vectored6DOF**
    (`FRAME_CONFIG`). In the motor test, with the vehicle in water, check every
    thruster spins the right way.
-2. Calibrate the accelerometers and compass.
-3. Plug the Bar30 into I2C. In QGC, check a depth value is shown and that it
+2. **Thrusters on outputs 3-10** (outputs 1-2 unused), see the next section.
+3. Calibrate the accelerometers and compass.
+4. Plug the Bar30 into I2C. In QGC, check a depth value is shown and that it
    rises when the sensor goes under water. ALT_HOLD will refuse to engage without
    a healthy depth sensor.
-4. Parameters worth checking:
+5. Parameters worth checking:
    * `SYSID_MYGCS` = 255, the default (renamed `MAV_GCS_SYSID` in the newest firmware). It must match our `source_system`.
    * `JS_GAIN_DEFAULT`: ArduSub multiplies every `MANUAL_CONTROL` axis by this
      gain. So `forward_power = 0.5` with gain 0.5 is about a quarter of full
@@ -92,9 +94,46 @@ later (link, depth, heading, mission) if vision needs it for the finals.
      stops and ArduSub goes neutral. Keep this failsafe enabled.
    * Depth hold tuning (in water): `PSC_POSZ_P`, `PSC_VELZ_P`, `PSC_ACCZ_P`/`_I`.
      Heading: `ATC_ANG_YAW_P` and the `ATC_RAT_YAW_*` gains.
-5. Heading: compasses near thrusters and batteries are often poor. If the
+6. Heading: compasses near thrusters and batteries are often poor. If the
    heading jumps when the thrusters spin, try the run with the compass disabled.
    Gyro-only yaw drifts very little over one minute.
+
+### Thruster outputs 3-10
+ArduSub puts Motor 1-8 on outputs 1-8 by default. We leave outputs 1-2 free,
+so thruster N (its number in ArduSub's Vectored6DOF frame diagram) plugs into
+output N+2. On the Pixhawk 6X, outputs 1-8 are the **MAIN** pins and 9-16 the
+**AUX** pins, so thrusters 7 and 8 go on **AUX 1 and AUX 2**.
+
+| Parameter | Value | Meaning |
+|---|---|---|
+| `SERVO1_FUNCTION` | 0 | disabled |
+| `SERVO2_FUNCTION` | 0 | disabled |
+| `SERVO3_FUNCTION` | 33 | Motor1 (MAIN 3) |
+| `SERVO4_FUNCTION` | 34 | Motor2 (MAIN 4) |
+| `SERVO5_FUNCTION` | 35 | Motor3 (MAIN 5) |
+| `SERVO6_FUNCTION` | 36 | Motor4 (MAIN 6) |
+| `SERVO7_FUNCTION` | 37 | Motor5 (MAIN 7) |
+| `SERVO8_FUNCTION` | 38 | Motor6 (MAIN 8) |
+| `SERVO9_FUNCTION` | 39 | Motor7 (AUX 1) |
+| `SERVO10_FUNCTION` | 40 | Motor8 (AUX 2) |
+| `SERVO3..10_MIN / _MAX / _TRIM` | 1100 / 1900 / 1500 | Blue Robotics ESC range |
+
+Set them in QGC (Vehicle Setup > Parameters, search `SERVO`) or from the
+onboard computer, with the vehicle disarmed:
+
+```bash
+python3 tools/set_motor_outputs.py            # shows current vs wanted, writes nothing
+python3 tools/set_motor_outputs.py --apply    # writes them and reads each one back
+```
+
+Then **reboot the Pixhawk** and, with the vehicle in water, run QGC's motor test
+for each motor. Check two things: the right thruster spins, and it pushes the
+way the frame diagram shows. If one pushes the wrong way, flip it with
+`MOT_n_DIRECTION = -1` (n = motor number, not output number) instead of
+rewiring.
+
+Do not set `SERVO1/2_FUNCTION` to a motor later, or that motor will be driven
+from two pins.
 
 ### Onboard computer (Jetson or Raspberry Pi 4)
 Works on Python 3.8 or newer. That covers JetPack 5 (Ubuntu 20.04, Python
