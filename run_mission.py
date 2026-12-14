@@ -54,7 +54,13 @@ def main() -> int:
         clock_fn, sleep_fn = clock, clock.sleep
     else:
         from auv.vehicle import MavVehicle
-        vehicle = MavVehicle(cfg.link, cfg.depth.water_density, log=log, depth_mode=cfg.depth.mode)
+        reader = None
+        if cfg.depth.source == "i2c":
+            from auv.bar30 import Bar30, Bar30Reader
+            reader = Bar30Reader(Bar30(bus=cfg.depth.i2c_bus), log=log).start()
+            log(f"Bar30 on I2C bus {cfg.depth.i2c_bus} started")
+        vehicle = MavVehicle(cfg.link, cfg.depth.water_density, log=log, depth_mode=cfg.depth.mode,
+                             depth_reader=reader)
         clock_fn, sleep_fn = time.monotonic, time.sleep
 
     vehicle.connect()
@@ -70,7 +76,7 @@ def main() -> int:
     s = vehicle.state
     m = cfg.mission
     log(f"heading {s.heading:.1f} deg | depth {s.depth:.2f} m | mode {s.mode}")
-    log(f"control: ArduSub mode {cfg.flight_mode}, depth hold by {cfg.depth.mode}, "
+    log(f"control: ArduSub mode {cfg.flight_mode}, Bar30 via {cfg.depth.source}, depth hold by {cfg.depth.mode}, "
         f"heading hold by {cfg.heading.mode}")
     log(f"plan: depth {cfg.depth.target_m} m, fwd {m.forward1_s}s @ {m.forward_power}, "
         f"stop {m.stop_s}s, turn {m.turn_deg} {m.turn_direction}, fwd {m.forward2_s}s, "

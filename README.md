@@ -1,8 +1,13 @@
 # BengalSub: SAUVC 2027 AUV software
 
-Software for the BengalSub AUV: an onboard computer (Jetson or Raspberry Pi 4)
-talks MAVLink to a Pixhawk 6X running **ArduSub** (Vectored6DOF frame) with a
-Blue Robotics **Bar30** depth sensor on the Pixhawk's I2C.
+Software for the BengalSub AUV. One **Raspberry Pi 4** runs everything:
+
+* It reads the Blue Robotics **Bar30** depth sensor on its own I2C pins and
+  holds depth with a PID.
+* It holds heading ("straightening") with a PID on the **Pixhawk's heading**.
+* It talks MAVLink over **USB** to a Pixhawk 6X running **ArduSub**
+  (Vectored6DOF frame, STABILIZE mode) and sends only `MANUAL_CONTROL`
+  movement commands.
 
 Right now it runs the qualification / video run:
 
@@ -10,90 +15,87 @@ Right now it runs the qualification / video run:
 
 ## How control is split
 
-| Axis | Who holds it (default) | How we command it |
-|---|---|---|
-| Depth | **ArduSub ALT_HOLD**, 400 Hz on the Pixhawk, from the Bar30 | `SET_POSITION_TARGET_GLOBAL_INT` (alt field), ramped at `descent_rate_mps` |
-| Heading ("straightening") | **ArduSub ALT_HOLD** attitude controller, from the Pixhawk's own heading | `SET_ATTITUDE_TARGET` (yaw), swept for the turn |
-| Roll / pitch | ArduSub, kept level | (part of the same attitude target) |
-| Forward / lateral | open loop | `MANUAL_CONTROL` x / y |
+| Axis | Who holds it | Sensor | Command to ArduSub |
+|---|---|---|---|
+| Depth | PID on the Pi, 20 Hz | Bar30 on the Pi's I2C (about 45 Hz) | `MANUAL_CONTROL` z |
+| Heading | PID on the Pi, 20 Hz | Pixhawk `ATTITUDE` yaw | `MANUAL_CONTROL` r |
+| Roll / pitch | ArduSub STABILIZE keeps the vehicle level | Pixhawk IMU | none |
+| Forward / lateral | open loop | none | `MANUAL_CONTROL` x / y |
 
-The onboard computer reads depth back from `VFR_HUD.alt` (the same frame as the
-ALT_HOLD target) and heading from `ATTITUDE.yaw`, and uses them for the mission
-steps, the safety aborts and the CSV log.
+**Depth:** depth = (P - P_surface) / (rho * g). P_surface is averaged for 3 s
+right before the run, while the vehicle floats at the surface. The setpoint
+ramps down at `descent_rate_mps`, so the vehicle eases to depth instead of
+diving at full thrust. D acts on the measured depth rate. `hover_bias` is a
+constant push down to cancel positive buoyancy; set it to roughly the average
+`vert` in the telemetry once tuned.
 
 **Heading straightening:** at arming the current Pixhawk heading is locked and
 held on both legs, so the vehicle drives straight even if one thruster is
-stronger or the water pushes it. For the turn, the heading target sweeps
-180 deg clockwise at `turn_rate_dps`, and the sweep waits if the vehicle falls
-more than 45 deg behind. That fixes the turn direction, because ArduSub always
-turns the short way to a heading it is given.
+stronger or the water pushes it. For the turn, the heading setpoint sweeps
+180 deg clockwise at `turn_rate_dps`, with `rate_ff` feeding the turn rate
+forward. The sweep waits if the vehicle falls more than 45 deg behind, so the
+turn can never flip direction.
 
-### What we checked in the ArduSub source (Sub-4.5 and master)
-* In ALT_HOLD, `SET_POSITION_TARGET_GLOBAL_INT` with Z not ignored sets the
-  depth target directly from `alt` (metres, up positive). Lat/lon are not used.
-* In ALT_HOLD, `SET_ATTITUDE_TARGET` with the throttle-ignore bit is held as the
-  roll/pitch/yaw target for 5 s after the last message (we send at 20 Hz).
-* `MANUAL_CONTROL` z must stay at **500** in ALT_HOLD. Anything else is treated
-  as pilot climb input and moves the depth target. The code always sends 500 in
-  this mode.
-* ArduSub only takes `MANUAL_CONTROL` from the GCS system id (`SYSID_MYGCS`,
-  default 255). That is why we use `source_system = 255`.
+The Bar30 driver (`auv/bar30.py`) reads the sensor in a background thread, so
+the control loop never waits on I2C. If readings stop for more than 1 s, the
+run aborts.
 
-### Fallback: companion PIDs
-Each axis has a switch in `config.toml`:
-
-```toml
-[depth]
-mode = "autopilot"   # or "companion": ArduSub STABILIZE + our depth PID on the Bar30 pressure
-[heading]
-mode = "autopilot"   # or "companion": our heading PID, sent as MANUAL_CONTROL yaw
-```
-
-Use the fallbacks only if ALT_HOLD misbehaves. `heading.mode = "autopilot"`
-needs `depth.mode = "autopilot"`, because ArduSub only takes a heading target
-in ALT_HOLD. In companion heading mode, ArduSub's joystick gain
-(`JS_GAIN_DEFAULT`) and yaw dead zone shrink small corrections, so the gains
-will need more tuning.
+### Other modes (not used now)
+`config.toml` can also use a Bar30 wired to the Pixhawk (`depth.source =
+"mavlink"`), and ArduSub's own ALT_HOLD for depth and heading (`mode =
+"autopilot"`). Those paths stay tested in case the wiring changes. The rest of
+this README assumes the default: Bar30 on the Pi, PIDs on the Pi.
 
 ## Code layout
 
 ```
 run_mission.py      operator flow: connect, zero depth, show plan, wait for "GO", run loop
-auv/vehicle.py      MAVLink link: heartbeat, MANUAL_CONTROL, depth/heading targets,
-                    ATTITUDE / VFR_HUD / Bar30 pressure in, arm/disarm, mode
-auv/control.py      depth setpoint ramp, heading hold + directed turn sweep, companion PIDs
+auv/bar30.py        Bar30 (MS5837-30BA) I2C driver + background reader thread
+auv/vehicle.py      MAVLink link: heartbeat, MANUAL_CONTROL, ATTITUDE in, arm/disarm, mode
+auv/control.py      depth PID with ramped setpoint, heading PID with directed turn sweep
 auv/mission.py      state machine, safety checks, CSV telemetry, run_loop() (always disarms on exit)
-auv/sim.py          crude simulated vehicle (also imitates ALT_HOLD) for offline testing
+auv/sim.py          crude simulated vehicle for offline testing
 auv/config.py       loads config.toml, rejects typos and unsafe combinations
 config.toml         every number: depth, gains, durations, power, timeouts
-tools/check_link.py bench check, never arms
-tools/set_motor_outputs.py  moves thrusters to Pixhawk outputs 3-10 (writes params only with --apply)
-tests/              offline tests (simulator + fake-ArduSub MAVLink loopback)
+tools/check_link.py        bench check of the Pixhawk link, never arms
+tools/check_bar30.py       bench check of the Bar30 on I2C, no Pixhawk needed
+tools/set_pixhawk_params.py  sets the ArduSub parameters below (writes only with --apply)
+tests/              offline tests (simulator, Bar30 driver, fake-ArduSub MAVLink loopback)
 ```
 
 Plain pymavlink in one 20 Hz loop, no ROS. Each part maps 1:1 onto a ROS 2 node
-later (link, depth, heading, mission) if vision needs it for the finals.
+later (sensor, depth, heading, mission) if vision needs it for the finals.
 
 ## One-time setup
 
+### Bar30 -> Raspberry Pi
+| Bar30 wire | Pi header pin |
+|---|---|
+| red (+V) | pin 1 (3.3 V) |
+| black (GND) | pin 6 (GND) |
+| white (SDA) | pin 3 (GPIO2 / SDA1) |
+| green (SCL) | pin 5 (GPIO3 / SCL1) |
+
+Turn on I2C (`sudo raspi-config` > Interface Options > I2C), reboot, then
+check that `sudo apt install -y i2c-tools && i2cdetect -y 1` shows **76**.
+
 ### Pixhawk 6X (QGroundControl)
-1. Flash the current stable **ArduSub**. Set the frame to **Vectored6DOF**
-   (`FRAME_CONFIG`). In the motor test, with the vehicle in water, check every
-   thruster spins the right way.
-2. **Thrusters on outputs 3-10** (outputs 1-2 unused), see the next section.
+1. Flash the current stable **ArduSub**. Set the frame to **Vectored6DOF**.
+2. **Thrusters on outputs 3-10** (outputs 1-2 unused), see below.
 3. Calibrate the accelerometers and compass.
-4. Plug the Bar30 into I2C. In QGC, check a depth value is shown and that it
-   rises when the sensor goes under water. ALT_HOLD will refuse to engage without
-   a healthy depth sensor.
-5. Parameters worth checking:
-   * `SYSID_MYGCS` = 255, the default (renamed `MAV_GCS_SYSID` in the newest firmware). It must match our `source_system`.
-   * `JS_GAIN_DEFAULT`: ArduSub multiplies every `MANUAL_CONTROL` axis by this
-     gain. So `forward_power = 0.5` with gain 0.5 is about a quarter of full
-     thrust. Measure the speed in the pool and set `forward_power` from that.
-   * `FS_PILOT_INPUT` / `FS_PILOT_TIMEOUT`: if the program dies, MANUAL_CONTROL
-     stops and ArduSub goes neutral. Keep this failsafe enabled.
-   * Depth hold tuning (in water): `PSC_POSZ_P`, `PSC_VELZ_P`, `PSC_ACCZ_P`/`_I`.
-     Heading: `ATC_ANG_YAW_P` and the `ATC_RAT_YAW_*` gains.
+4. Set the control parameters. They let the Pi's PIDs reach the thrusters at
+   full scale:
+
+| Parameter | Value | Why |
+|---|---|---|
+| `JS_GAIN_DEFAULT` | 1.0 | ArduSub multiplies every MANUAL_CONTROL axis by this (default 0.5) |
+| `RC3_DZ`, `RC4_DZ`, `RC5_DZ`, `RC6_DZ` | 0 | dead zones on throttle / yaw / forward / lateral (default 30-40 us) would swallow small PID corrections |
+| `SYSID_MYGCS` | 255 | ArduSub only takes MANUAL_CONTROL from this system id; we send as 255 (newest firmware calls it `MAV_GCS_SYSID`) |
+
+   `python3 tools/set_pixhawk_params.py --apply` sets these and the thruster
+   outputs in one go, then reads each one back. Reboot the Pixhawk afterwards.
+5. Keep ArduSub's pilot-input failsafe (`FS_PILOT_INPUT`) enabled. If the Pi
+   program dies, MANUAL_CONTROL stops and ArduSub goes neutral.
 6. Heading: compasses near thrusters and batteries are often poor. If the
    heading jumps when the thrusters spin, try the run with the compass disabled.
    Gyro-only yaw drifts very little over one minute.
@@ -122,8 +124,8 @@ Set them in QGC (Vehicle Setup > Parameters, search `SERVO`) or from the
 onboard computer, with the vehicle disarmed:
 
 ```bash
-python3 tools/set_motor_outputs.py            # shows current vs wanted, writes nothing
-python3 tools/set_motor_outputs.py --apply    # writes them and reads each one back
+python3 tools/set_pixhawk_params.py            # shows current vs wanted, writes nothing
+python3 tools/set_pixhawk_params.py --apply    # writes them (and the control params) and reads each back
 ```
 
 Then **reboot the Pixhawk** and, with the vehicle in water, run QGC's motor test
@@ -135,45 +137,36 @@ rewiring.
 Do not set `SERVO1/2_FUNCTION` to a motor later, or that motor will be driven
 from two pins.
 
-### Onboard computer (Jetson or Raspberry Pi 4)
-Works on Python 3.8 or newer. That covers JetPack 5 (Ubuntu 20.04, Python
-3.8), JetPack 6 (Ubuntu 22.04, Python 3.10) and Raspberry Pi OS Bookworm
-(Python 3.11).
+### Raspberry Pi
+Raspberry Pi OS Bookworm (Python 3.11). Any Python from 3.8 works.
 
 ```bash
-sudo apt install -y git python3-venv python3-pip tmux
-sudo usermod -aG dialout $USER          # serial port access; log out and back in
-
-# Ubuntu / Jetson only: ModemManager grabs /dev/ttyACM* and garbles MAVLink
-sudo systemctl disable --now ModemManager
+sudo apt install -y git python3-venv python3-pip tmux i2c-tools
+sudo usermod -aG dialout,i2c $USER      # serial + I2C access; log out and back in
 
 git clone https://github.com/arkoacharya/BengalSub_SAUVC.git ~/BengalSub_SAUVC
 cd ~/BengalSub_SAUVC
 python3 -m venv .venv && . .venv/bin/activate
 pip install -U pip && pip install -r requirements.txt
-# if pip tries to build lxml from source on the Jetson: sudo apt install -y libxml2-dev libxslt1-dev
 
 python3 -m unittest discover -s tests -v    # offline tests, no hardware needed
 python3 tests/mavlink_loopback.py           # MAVLink code vs a fake ArduSub
 python3 run_mission.py --sim                # whole mission in the simulator
 ```
 
-To update later: `cd ~/BengalSub_SAUVC && git pull`. Keep any local changes to
-`config.toml` committed, or `git stash` them before pulling.
+To update later: `cd ~/BengalSub_SAUVC && git pull`. If you changed
+`config.toml` on the Pi, commit it or `git stash` it before pulling.
 
-Connect the Pixhawk by USB. It shows up as `/dev/ttyACM0`; a name that never
-changes is in `ls /dev/serial/by-id/`. To use TELEM2 instead, set
-`url = "/dev/ttyTHS1"` (Jetson UART; `ttyTHS0` on some models) or `"/dev/serial0"` (Pi), set `baud = 921600`,
-and match `SERIAL2_BAUD`. If you run BlueOS or mavlink-router, they own the port;
-use a UDP endpoint such as `udpin:0.0.0.0:14550`.
+Connect the Pixhawk by USB. It shows up as `/dev/ttyACM0`. A name that never
+changes is in `ls /dev/serial/by-id/`; put it in `config.toml` -> `[link] url`.
 
-### Bench check (no arming)
+### Bench checks (nothing arms)
 ```bash
-python3 tools/check_link.py               # live mode, heading, ArduSub depth, pressures
-python3 tools/check_link.py --find-bar30  # names the SCALED_PRESSUREn message that is the Bar30
+python3 tools/check_bar30.py              # Bar30 pressure / temperature / depth; dip it and watch depth
+python3 tools/check_link.py               # Pixhawk: mode, heading, roll/pitch
+python3 tools/set_pixhawk_params.py       # shows which parameters still need changing
 ```
 Rotate the vehicle by hand: the heading should follow (clockwise = increasing).
-Dip the Bar30: "ArduSub depth" should rise.
 
 ## Running in the pool
 
@@ -186,7 +179,7 @@ cd ~/BengalSub_SAUVC && . .venv/bin/activate
 tmux new -s run
 python3 run_mission.py
 #  -> vehicle floating at the surface: press Enter (zeros depth)
-#  -> check the plan it prints (mode ALT_HOLD, depth/heading by autopilot), type GO
+#  -> check the plan it prints (mode STABILIZE, Bar30 via i2c, depth/heading by companion), type GO
 #  -> 10 s countdown: disconnect, hold the vehicle against the start wall, let go
 # Ctrl-b d detaches; `tmux attach -t run` re-attaches after you reconnect.
 ```
@@ -197,11 +190,12 @@ mode. Open the CSV in a spreadsheet to tune.
 
 ### Suggested first pool session
 1. Shorten the legs (`forward1_s = forward2_s = 3`, `forward_power = 0.3`).
-   Check that ALT_HOLD reaches and holds 0.45 m, and that the heading stays
-   locked.
-2. If depth bounces, tune ArduSub's `PSC_*Z*` parameters. If the turn lags or
-   overshoots, tune `ATC_ANG_YAW_P` or lower `turn_rate_dps`.
-3. Measure how far the vehicle goes in 15 s at your `forward_power`. The gate
+   Check the depth hold alone first, then that the heading stays locked.
+2. Depth tuning (`[depth]` in `config.toml`): raise `kp` until it oscillates,
+   back off about 40 %, add `kd` to damp, then a little `ki`. Set `hover_bias`.
+3. Heading: same procedure with `[heading]`. Then tune `rate_ff` until the turn
+   tracks the sweep without lagging, or lower `turn_rate_dps`.
+4. Measure how far the vehicle goes in 15 s at your `forward_power`. The gate
    is about 10 m out: the first leg must take the vehicle fully through it, and
    the turn must not hit the gate or the far wall.
 
@@ -216,14 +210,14 @@ mode. Open the CSV in a spreadsheet to tune.
 * **Automatic aborts:** mission timeout (100 s from arming), Pixhawk heartbeat
   lost (3 s), depth or attitude data older than 1 s, depth beyond 1.0 m (the
   gate's bottom bar), roll or pitch beyond 45 deg, depth not reached within 25 s,
-  the autopilot disarming (kill switch or failsafe), ALT_HOLD or arming refused,
+  the autopilot disarming (kill switch or failsafe), mode change or arming refused,
   any exception.
 * On abort and at the end: neutral thrust, then force-disarm (sent 3 times). The
   vehicle **must be positively buoyant** so it floats up when disarmed.
 
 ## Things still guessed (check them in the pool)
-* `forward_power`, `turn_rate_dps` and every companion-mode gain are simulator
-  values only.
+* `forward_power`, `turn_rate_dps`, `hover_bias` and every PID gain are
+  simulator values only.
 * Depth: target 0.45 m (hull centre), abort at 1.0 m. If your hull is tall,
   change both in `config.toml`.
 * `turn_direction = "cw"` follows the video rule. The qualification run itself

@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""Move the 8 Vectored6DOF thrusters from Pixhawk outputs 1-8 to outputs 3-10.
+"""Set the ArduSub parameters this vehicle needs. Never arms.
+
+1. Thrusters: move the 8 Vectored6DOF thrusters from outputs 1-8 to outputs 3-10.
 
 On a Pixhawk 6X, outputs 1-8 are the MAIN (I/O) pins and outputs 9-16 the AUX
 (FMU) pins, so "outputs 3-10" = MAIN 3..8 + AUX 1..2. Thruster N (ArduSub's
 motor number in the frame diagram) must be plugged into output N+2.
 
-Never arms. Without --apply it only shows the current and wanted values.
+2. Pi-side control: every MANUAL_CONTROL axis reaches the motors in full.
+   ArduSub multiplies each axis by the joystick gain (JS_GAIN_DEFAULT, default
+   0.5) and drops small inputs in the RC dead zones (30-40 us by default), which
+   would swallow the small corrections of the depth and heading PIDs on the Pi.
 
-    python3 tools/set_motor_outputs.py                 # show
-    python3 tools/set_motor_outputs.py --apply         # write, read back, then reboot the Pixhawk
+3. SYSID_MYGCS = 255: ArduSub only accepts MANUAL_CONTROL from this system id.
+
+Without --apply it only shows the current and wanted values.
+
+    python3 tools/set_pixhawk_params.py                 # show
+    python3 tools/set_pixhawk_params.py --apply         # write, read back, then reboot the Pixhawk
 """
 import argparse
 import time
@@ -17,6 +26,10 @@ from pymavlink import mavutil
 
 FIRST_OUTPUT = 3                 # thruster 1 -> SERVO3
 MOTOR1_FUNCTION = 33             # SERVOn_FUNCTION: 33..40 = Motor1..Motor8
+
+
+INT16, REAL32 = mavutil.mavlink.MAV_PARAM_TYPE_INT16, mavutil.mavlink.MAV_PARAM_TYPE_REAL32
+FLOAT_PARAMS = {"JS_GAIN_DEFAULT"}
 
 
 def wanted():
@@ -28,6 +41,10 @@ def wanted():
         p[f"SERVO{out}_MIN"] = 1100
         p[f"SERVO{out}_MAX"] = 1900
         p[f"SERVO{out}_TRIM"] = 1500
+    p["JS_GAIN_DEFAULT"] = 1.0
+    for ch in (3, 4, 5, 6):        # throttle, yaw, forward, lateral
+        p[f"RC{ch}_DZ"] = 0
+    p["SYSID_MYGCS"] = 255
     return p
 
 
@@ -58,13 +75,17 @@ def main():
     changed = 0
     for name, value in wanted().items():
         cur = read_param(m, name)
-        mark = "ok" if cur is not None and int(cur) == value else "CHANGE"
-        print(f"{name:18s} now {cur if cur is None else int(cur)!s:>6}  want {value:>6}  {mark}")
-        if mark == "CHANGE" and a.apply:
-            m.param_set_send(name, value, mavutil.mavlink.MAV_PARAM_TYPE_INT16)
+        if cur is None:
+            print(f"{name:18s} not found on this firmware: set it by hand in QGC if it was renamed")
+            continue
+        same = abs(cur - value) < 1e-3
+        mark = "ok" if same else "CHANGE"
+        print(f"{name:18s} now {cur:>7g}  want {value:>7g}  {mark}")
+        if not same and a.apply:
+            m.param_set_send(name, value, REAL32 if name in FLOAT_PARAMS else INT16)
             time.sleep(0.1)
             back = read_param(m, name)
-            if back is None or int(back) != value:
+            if back is None or abs(back - value) > 1e-3:
                 raise SystemExit(f"  {name} did not stick (read back {back}). Stopped.")
             changed += 1
     if not a.apply:

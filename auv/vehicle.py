@@ -1,18 +1,23 @@
 """MAVLink link to the Pixhawk (ArduSub), plus the shared vehicle state.
 
-Two ways to hold depth (config.toml -> [depth] mode):
+Depth sensor ([depth] source): "i2c" (default) reads the Bar30 on the
+onboard computer's own I2C pins (auv/bar30.py); "mavlink" uses a Bar30 wired to
+the Pixhawk, reported as SCALED_PRESSUREn.
 
-* "autopilot" (default): ArduSub runs in ALT_HOLD and holds depth itself from
+Two ways to hold depth ([depth] mode):
+
+* "companion" (default): ArduSub runs in STABILIZE; we compute depth from the
+  Bar30 pressure and close the loop here with a PID, sent as MANUAL_CONTROL z.
+* "autopilot": needs source "mavlink". ArduSub runs in ALT_HOLD and holds depth itself from
   the Bar30 at 400 Hz. We send the target with SET_POSITION_TARGET_GLOBAL_INT
   (only the alt field is used in ALT_HOLD) and read depth back from VFR_HUD.alt,
   which is in the same frame as that target. MANUAL_CONTROL z stays at 500
   (neutral), otherwise ArduSub treats it as pilot input and moves the target.
-* "companion": ArduSub runs in STABILIZE; we compute depth from the Bar30
-  pressure (SCALED_PRESSUREn) and close the loop here with a PID on z.
 
-Heading ([heading] mode): "autopilot" sends the heading target with
-SET_ATTITUDE_TARGET, which ArduSub's ALT_HOLD holds itself; "companion" runs a
-PID here and sends MANUAL_CONTROL r. Forward/lateral are always MANUAL_CONTROL.
+Heading ([heading] mode), always from the Pixhawk's ATTITUDE yaw: "companion"
+(default) runs a PID here and sends MANUAL_CONTROL r; "autopilot" sends the heading target with
+SET_ATTITUDE_TARGET, which ArduSub's ALT_HOLD holds itself. Forward/lateral are
+always MANUAL_CONTROL.
 
 One object owns the serial port. poll() drains every waiting message without
 blocking and updates VehicleState; the mission loop reads the state and calls
@@ -58,12 +63,15 @@ def to_thrust_axes(forward: float, lateral: float, vertical_down: float, yaw: fl
 
 
 class MavVehicle:
-    def __init__(self, cfg: LinkCfg, water_density: float, log=print, depth_mode: str = "autopilot"):
+    def __init__(self, cfg: LinkCfg, water_density: float, log=print, depth_mode: str = "companion",
+                 depth_reader=None):
         from pymavlink import mavutil  # imported here so the sim/tests run without it
         self.mavutil = mavutil
         self.cfg = cfg
         self.rho = water_density
         self.depth_mode = depth_mode
+        self.depth_reader = depth_reader        # Bar30Reader when the Bar30 is on our own I2C
+        self._last_i2c_t = 0.0
         self.surface_alt: float | None = None   # VFR_HUD.alt at the surface (autopilot depth mode)
         self.log = log
         self.state = VehicleState()
@@ -112,6 +120,16 @@ class MavVehicle:
             time.sleep(0.02)
         seen = ", ".join(f"{k}={v:.1f} hPa" for k, v in sorted(self.seen_pressure.items())) or "none"
         self.log(f"pressure messages seen: {seen}")
+        if self.depth_reader is not None:
+            self.pressure_msg = None        # MAVLink pressures are ignored
+            sample = self.depth_reader.latest()
+            if sample is None:
+                raise RuntimeError("no reading from the Bar30 on I2C (check wiring and depth.i2c_bus)")
+            if not 800.0 <= sample[0] <= 1200.0:
+                raise RuntimeError(f"Bar30 (I2C) reads {sample[0]:.1f} hPa, not a surface pressure. "
+                                   "Is the vehicle at the surface?")
+            self.log(f"using the Bar30 on I2C as the depth source: {sample[0]:.1f} hPa, {sample[1]:.1f} C")
+            return
         if self.depth_mode == "autopilot":
             # ArduSub holds depth from its own depth sensor; we only need VFR_HUD.
             # The Bar30 reading is still logged when we can find it.
@@ -149,6 +167,11 @@ class MavVehicle:
             if msg is None:
                 break
             self._handle(msg, now)
+        if self.depth_reader is not None:
+            sample = self.depth_reader.latest()
+            if sample is not None and sample[2] != self._last_i2c_t:
+                self._last_i2c_t = sample[2]
+                self._on_pressure(sample[0], sample[2])
         if now - self._last_hb_sent >= 1.0:
             self.send_heartbeat()
             self._last_hb_sent = now
@@ -173,20 +196,26 @@ class MavVehicle:
                 s.depth_rate = -msg.climb
         if t.startswith("SCALED_PRESSURE"):
             self.seen_pressure[t] = msg.press_abs
-        if t == self.pressure_msg:
-            s.pressure_hpa, s.pressure_t = msg.press_abs, now
-            if self.surface_hpa is not None:
-                depth = (msg.press_abs - self.surface_hpa) * 100.0 / (self.rho * G)
-                s.bar30_depth = depth
-                if self.depth_mode != "companion":
-                    return
-                if self._prev_depth is not None:
-                    d0, t0 = self._prev_depth
-                    if now - t0 > 1e-3:
-                        raw = (depth - d0) / (now - t0)
-                        s.depth_rate = 0.7 * s.depth_rate + 0.3 * raw  # light low-pass
-                self._prev_depth = (depth, now)
-                s.depth, s.depth_t = depth, now
+        if t == self.pressure_msg and self.depth_reader is None:
+            self._on_pressure(msg.press_abs, now)
+
+    def _on_pressure(self, hpa: float, now: float) -> None:
+        """A new Bar30 pressure sample (from MAVLink or from our own I2C)."""
+        s = self.state
+        s.pressure_hpa, s.pressure_t = hpa, now
+        if self.surface_hpa is None:
+            return
+        depth = (hpa - self.surface_hpa) * 100.0 / (self.rho * G)
+        s.bar30_depth = depth
+        if self.depth_mode != "companion":
+            return
+        if self._prev_depth is not None:
+            d0, t0 = self._prev_depth
+            if now - t0 > 1e-3:
+                raw = (depth - d0) / (now - t0)
+                s.depth_rate = 0.7 * s.depth_rate + 0.3 * raw  # light low-pass
+        self._prev_depth = (depth, now)
+        s.depth, s.depth_t = depth, now
 
     def calibrate_surface(self, seconds: float = 3.0) -> None:
         """Average the depth readings while the vehicle sits AT THE SURFACE.
@@ -200,15 +229,16 @@ class MavVehicle:
             if self.state.ap_alt_t != last_alt_t:
                 last_alt_t = self.state.ap_alt_t
                 alts.append(self.state.ap_alt)
-            if self.pressure_msg and self.state.pressure_t != last_p_t:
+            if (self.pressure_msg or self.depth_reader) and self.state.pressure_t != last_p_t:
                 last_p_t = self.state.pressure_t
                 press.append(self.state.pressure_hpa)
             time.sleep(0.01)
         if len(press) >= 5:
             self.surface_hpa = sum(press) / len(press)
-            self.log(f"surface pressure {self.surface_hpa:.1f} hPa ({self.pressure_msg}, {len(press)} samples)")
+            src = "Bar30 on I2C" if self.depth_reader else self.pressure_msg
+            self.log(f"surface pressure {self.surface_hpa:.1f} hPa ({src}, {len(press)} samples)")
         elif self.depth_mode == "companion":
-            raise RuntimeError(f"too few {self.pressure_msg} messages; is pressure_msg right?")
+            raise RuntimeError("too few Bar30 samples; check the depth sensor")
         if self.depth_mode == "autopilot":
             if len(alts) < 5:
                 raise RuntimeError("too few VFR_HUD messages from the autopilot")

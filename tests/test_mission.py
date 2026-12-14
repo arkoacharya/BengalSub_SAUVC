@@ -77,7 +77,11 @@ class TestMission(unittest.TestCase):
 
     def test_autopilot_mode_keeps_pilot_z_neutral(self):
         # ALT_HOLD treats any non-neutral z as pilot input and drops our depth target.
-        cfg, clock, v, m = make()
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.depth.mode = cfg.heading.mode = "autopilot"
+        cfg.depth.source = "mavlink"
+        cfg.validate()
+        cfg, clock, v, m = make(cfg)
         self.assertEqual(cfg.flight_mode, "ALT_HOLD")
         run_with_hook(cfg, clock, v, m)
         self.assertEqual(m.state, "DONE", m.reason)
@@ -98,13 +102,21 @@ class TestMission(unittest.TestCase):
         self.assertLess(max(abs(d - cfg.depth.target_m) for d in legs), 0.1)
         self.assertLess(abs(wrap180(v.state.heading - (m.base_heading + 180))), 10)
 
-    def test_companion_depth_with_autopilot_heading_mix(self):
+    def test_defaults_are_pi_i2c_companion(self):
         cfg = load(os.path.join(HERE, "..", "config.toml"))
-        cfg.depth.mode = "companion"
+        self.assertEqual((cfg.depth.source, cfg.depth.mode, cfg.heading.mode), ("i2c", "companion", "companion"))
+        self.assertEqual(cfg.flight_mode, "STABILIZE")
+
+    def test_mode_combinations(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.heading.mode = "autopilot"
         with self.assertRaises(ValueError):
             cfg.validate()   # SET_ATTITUDE_TARGET is only honoured in ALT_HOLD
         cfg.heading.mode = "companion"
         cfg.depth.mode = "autopilot"
+        with self.assertRaises(ValueError):
+            cfg.validate()   # ALT_HOLD cannot use a Bar30 on the Pi's I2C
+        cfg.depth.source = "mavlink"
         cfg.validate()       # ALT_HOLD depth + our own heading PID is allowed
         cfg, clock, v, m = make(cfg)
         run_with_hook(cfg, clock, v, m)

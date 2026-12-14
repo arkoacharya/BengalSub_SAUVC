@@ -93,5 +93,21 @@ assert amask & mu.ATTITUDE_TARGET_TYPEMASK_THROTTLE_IGNORE and not amask & mu.AT
 yaw = math.degrees(2 * math.atan2(q[3], q[0]))
 assert abs(yaw - 90) < 0.01, yaw
 assert st['mc'][-1] == (500, 0, 500, 0), st['mc'][-1]   # z neutral in ALT_HOLD
-v.disarm()
+v.disarm(); time.sleep(0.2); v.m.close()
+
+# 4) Bar30 on the Pi's I2C (default): MAVLink pressures are ignored, even when the Pixhawk has none
+st['sp3'] = False
+class FakeReader:          # stands in for Bar30Reader: a fresh sample at every call
+    press = 1013.0
+    def latest(self): return (self.press, 20.0, time.monotonic())
+r = FakeReader()
+v = MavVehicle(LinkCfg(url='udpin:127.0.0.1:14650'), 997.0, log=print, depth_mode='companion', depth_reader=r)
+v.connect(timeout=5)
+assert v.pressure_msg is None
+v.calibrate_surface(0.5)
+r.press = 1013.0 + 0.45 * 997 * 9.80665 / 100
+for _ in range(10):
+    v.poll(); time.sleep(0.01)
+print('i2c depth', round(v.state.depth, 3), 'rate', round(v.state.depth_rate, 2))
+assert abs(v.state.depth - 0.45) < 0.005
 st['stop'] = True; print('MAVLINK LOOPBACK OK')

@@ -12,6 +12,7 @@ else:  # Jetson JetPack 5/6 ships Python 3.8/3.10: use the tomli backport
 
 PRESSURE_MSGS = ("SCALED_PRESSURE", "SCALED_PRESSURE2", "SCALED_PRESSURE3")
 CONTROL_MODES = ("autopilot", "companion")
+DEPTH_SOURCES = ("i2c", "mavlink")
 
 
 @dataclass
@@ -25,7 +26,9 @@ class LinkCfg:
 
 @dataclass
 class DepthCfg:
-    mode: str = "autopilot"
+    mode: str = "companion"
+    source: str = "i2c"
+    i2c_bus: int = 1
     water_density: float = 997.0
     target_m: float = 0.45
     descent_rate_mps: float = 0.15
@@ -41,7 +44,7 @@ class DepthCfg:
 
 @dataclass
 class HeadingCfg:
-    mode: str = "autopilot"
+    mode: str = "companion"
     kp: float = 0.012
     ki: float = 0.003
     kd: float = 0.004
@@ -97,6 +100,11 @@ class Config:
         for name, mode in (("depth", d.mode), ("heading", self.heading.mode)):
             if mode not in CONTROL_MODES:
                 raise ValueError(f'{name}.mode must be one of {CONTROL_MODES}')
+        if d.source not in DEPTH_SOURCES:
+            raise ValueError(f"depth.source must be one of {DEPTH_SOURCES}")
+        if d.mode == "autopilot" and d.source != "mavlink":
+            raise ValueError('depth.mode = "autopilot" (ALT_HOLD) needs the Bar30 on the Pixhawk: '
+                             'set depth.source = "mavlink"')
         if self.heading.mode == "autopilot" and d.mode != "autopilot":
             raise ValueError('heading.mode = "autopilot" needs depth.mode = "autopilot": ArduSub '
                              'only takes a heading target (SET_ATTITUDE_TARGET) in ALT_HOLD')
