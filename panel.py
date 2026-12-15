@@ -63,14 +63,18 @@ PARAMS = [
     ("Timing and safety", "mission", "mission_timeout_s", "Mission timeout, from arming", "s"),
     ("Timing and safety", "safety", "max_depth_m", "Abort deeper than", "m"),
     ("Timing and safety", "safety", "max_tilt_deg", "Abort if roll/pitch moves more than (from start)", "deg"),
+    ("Depth PID", "depth", "hover_bias", "Hover bias: constant push down", "0..1"),
+    ("Depth PID", "depth", "descent_push", "Extra push down until depth reached", "0..1"),
+    ("Depth PID", "depth", "max_out", "Max vertical thrust", "0..1"),
     ("Depth PID", "depth", "kp", "kp", "per m"),
     ("Depth PID", "depth", "ki", "ki", ""),
     ("Depth PID", "depth", "kd", "kd", "on depth rate"),
     ("Depth PID", "depth", "i_limit", "i_limit", ""),
-    ("Depth PID", "depth", "max_out", "max_out", "0..1"),
-    ("Depth PID", "depth", "hover_bias", "hover_bias", "+ pushes down"),
     ("Depth PID", "depth", "descent_rate_mps", "Descent rate", "m/s"),
     ("Depth PID", "depth", "tolerance_m", "At-depth band", "m"),
+    ("Pressure sensor", "depth", "water_density", "Water density", "kg/m3"),
+    ("Pressure sensor", "depth", "bar30_model", "Bar30 model", "auto = detect"),
+    ("Pressure sensor", "depth", "i2c_bus", "I2C bus", "/dev/i2c-N"),
     ("Heading PID", "heading", "kp", "kp", "per deg"),
     ("Heading PID", "heading", "ki", "ki", ""),
     ("Heading PID", "heading", "kd", "kd", "on yaw rate"),
@@ -79,7 +83,8 @@ PARAMS = [
     ("Heading PID", "heading", "max_out", "max_out", "0..1"),
     ("Heading PID", "heading", "tolerance_deg", "Turn finished band", "deg"),
 ]
-CHOICES = {("mission", "turn_direction"): ["cw", "ccw"], ("mission", "flight_mode"): ["STABILIZE", "MANUAL"]}
+CHOICES = {("mission", "turn_direction"): ["cw", "ccw"], ("mission", "flight_mode"): ["STABILIZE", "MANUAL"],
+           ("depth", "bar30_model"): ["auto", "30ba", "02ba"]}
 EDITABLE = {(s, k) for _, s, k, _, _ in PARAMS}
 
 
@@ -174,6 +179,7 @@ class Runner:
         self.lock = threading.Lock()
         self.proc: subprocess.Popen | None = None
         self.sim = False
+        self.kind = "mission"
         self.started = None
         self.exit_code = None
         self.killed = False
@@ -187,7 +193,7 @@ class Runner:
         self.lines.append(line)
         say(line)
 
-    def start(self, sim: bool) -> None:
+    def start(self, sim: bool, kind: str = "mission") -> None:
         with self.lock:
             if self.running():
                 raise RuntimeError("a run is already in progress")
@@ -199,12 +205,19 @@ class Runner:
                 os.remove(STATUS_FILE)
             except FileNotFoundError:
                 pass
-            cmd = [sys.executable, "-u", os.path.join(ROOT, "run_mission.py"), "--no-prompt",
-                   "--status-file", STATUS_FILE]
-            if sim:
-                cmd += ["--sim", "--realtime"]
+            if kind == "bar30":
+                cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "check_bar30.py"), "--config",
+                       "--duration", "60", "--status-file", STATUS_FILE]
+                sim = True                      # nothing to disarm
+            else:
+                cmd = [sys.executable, "-u", os.path.join(ROOT, "run_mission.py"), "--no-prompt",
+                       "--status-file", STATUS_FILE]
+                if sim:
+                    cmd += ["--sim", "--realtime"]
             self.lines.clear()
-            self.note(("SIM " if sim else "") + "RUN pressed: starting " + " ".join(cmd[2:]))
+            what = "Bar30 CHECK" if kind == "bar30" else ("SIM " if sim else "") + "RUN"
+            self.note(f"{what} pressed: starting " + " ".join(cmd[2:]))
+            self.kind = kind
             env = dict(os.environ, PYTHONUNBUFFERED="1")
             # Own session: Ctrl-C in the panel console does not hit the run directly;
             # the panel stops it properly (see shutdown()).
@@ -283,7 +296,7 @@ class Runner:
                 status = json.load(fh)
         except (OSError, ValueError):
             pass
-        return {"running": self.running(), "sim": self.sim, "started": self.started,
+        return {"running": self.running(), "sim": self.sim, "kind": self.kind, "started": self.started,
                 "exit_code": self.exit_code, "killed": self.killed,
                 "status": status, "log": list(self.lines)[-150:]}
 
@@ -385,6 +398,13 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("values"):
                     save_params(body["values"])
                 RUNNER.start(sim=bool(body.get("sim")))
+                return self._json({"ok": True})
+            if path == "/api/check_bar30":
+                if RUNNER.running():
+                    raise RuntimeError("a run is in progress")
+                if body.get("values"):
+                    save_params(body["values"])
+                RUNNER.start(sim=True, kind="bar30")
                 return self._json({"ok": True})
         except (ValueError, RuntimeError) as exc:
             return self._json({"error": str(exc)}, 400)

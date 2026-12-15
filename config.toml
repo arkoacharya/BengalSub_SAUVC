@@ -45,9 +45,12 @@ settle_s = 2.0                 # must stay in band this long before moving on
 kp = 1.6                       # GUESS  output per metre of error
 ki = 0.25                      # GUESS
 kd = 0.9                       # GUESS  (on measured depth rate)
-i_limit = 0.3                  # max integrator contribution
-max_out = 0.6                  # clamp, fraction of full vertical thrust
-hover_bias = 0.0               # GUESS  feed-forward; + pushes down. Use to cancel buoyancy.
+i_limit = 0.4                  # max integrator contribution
+max_out = 0.9                  # clamp, fraction of full vertical thrust (1.0 = all of it)
+hover_bias = 0.2               # GUESS  constant push down, always on; cancels positive buoyancy.
+                               #        Once it holds depth, set it to about the average `vert` in the CSV.
+descent_push = 0.3             # GUESS  extra push down on top of hover_bias until the vehicle first
+                               #        reaches the target depth (then the PID takes over)
 
 [heading]
 # Heading straightening. Both modes use the Pixhawk's own heading (ATTITUDE yaw).

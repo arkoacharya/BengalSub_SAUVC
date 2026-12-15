@@ -37,6 +37,7 @@ class QualificationMission:
         self.base_heading = None
         self.settle_since = None
         self.fwd = 0.0
+        self.vert = 0.0           # last vertical command (+ = down), for the panel
         self.tilt_ref = None      # (roll, pitch) just before arming: tilt abort is measured from it
         self._csv = None
         if csv_path:
@@ -200,6 +201,7 @@ class QualificationMission:
             self.v.send_heading_target(self.heading.setpoint)
         else:
             yaw = self.heading.update(s.heading, s.yaw_rate, dt)
+        self.vert = vert
         self.v.send_control(forward=self.fwd, vertical_down=vert, yaw=yaw)
         if self._csv:
             self._csv.writerow([f"{now - self.t0:.3f}", self.state, f"{s.depth:.3f}",

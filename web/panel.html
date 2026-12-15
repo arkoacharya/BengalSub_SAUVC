@@ -87,6 +87,7 @@
     <div class="controls">
       <button id="run">RUN</button>
       <button id="simrun" title="Runs the same mission against the simulator, in real time. Nothing arms.">SIM RUN<br><small>simulator, nothing arms</small></button>
+      <button id="checkbar" title="Reads the Bar30 for 60 s (zeroed at start) and shows the pressure live. Nothing arms. KILL stops it.">CHECK BAR30<br><small>live pressure, 60 s</small></button>
       <button id="kill">KILL</button>
     </div>
     <p class="note">RUN saves the values below, zeroes the depth straight away (vehicle floating at the surface,
@@ -107,6 +108,9 @@
       <div class="num"><small>in state (s)</small><b id="n-s">–</b></div>
       <div class="num"><small>roll / pitch</small><b id="n-rp">–</b></div>
       <div class="num"><small>mode · fwd</small><b id="n-m">–</b></div>
+      <div class="num"><small>pressure (hPa)</small><b id="n-p">–</b></div>
+      <div class="num"><small>surface zero (hPa)</small><b id="n-p0">–</b></div>
+      <div class="num"><small>vertical cmd (+ down)</small><b id="n-v">–</b></div>
     </div>
   </section>
 
@@ -227,6 +231,11 @@ $("run").onclick = () => {
   start(false);
 };
 $("simrun").onclick = () => start(true);
+$("checkbar").onclick = async () => {
+  try { await api("/api/check_bar30", { values: values() }); dirty = false; msg("Bar30 check started"); lastLogLen = -1; }
+  catch (err) { msg(err.message, true); }
+  poll();
+};
 
 async function kill() {
   try { await api("/api/kill", {}); } catch (err) { alertBanner(true); }
@@ -251,19 +260,20 @@ function renderState(s) {
   else $("c-bar").hidden = true;
   $("c-kf").hidden = !hw.kill_file_present;
 
-  $("run").disabled = running; $("simrun").disabled = running;
+  $("run").disabled = running; $("simrun").disabled = running; $("checkbar").disabled = running;
   $("save").disabled = running; $("reset").disabled = running; $("fs").disabled = running;
 
   let phase = "idle";
   if (running) phase = st.phase === "running" ? st.state : (st.phase || "starting");
+  else if (r.started && r.kind === "bar30") phase = "Bar30 check ended";
   else if (r.started) phase = st.state || (r.exit_code === 0 ? "DONE" : "stopped");
   $("phase").textContent = phase;
-  $("sim").hidden = !(r.started && r.sim);
+  $("sim").hidden = !(r.started && r.sim && r.kind !== "bar30");
   const armed = !!st.armed && running;
   $("armed").textContent = armed ? "ARMED" : "DISARMED";
   $("armed").className = armed ? "on" : "off";
   let reason = st.reason || "";
-  if (!running && r.started && !st.state && r.exit_code) reason = `run exited (code ${r.exit_code}) before the mission started: see output`;
+  if (!running && r.started && !st.state && r.exit_code && r.kind !== "bar30") reason = `run exited (code ${r.exit_code}) before the mission started: see output`;
   $("reason").textContent = reason;
 
   const idx = STEPS.indexOf(st.state);
@@ -280,6 +290,9 @@ function renderState(s) {
   $("n-s").textContent = fmt(st.in_state, 1);
   $("n-rp").textContent = `${fmt(st.roll, 0)} / ${fmt(st.pitch, 0)}`;
   $("n-m").textContent = st.mode ? `${st.mode} · ${fmt(st.fwd, 2)}` : "–";
+  $("n-p").textContent = fmt(st.pressure, 1);
+  $("n-p0").textContent = fmt(st.surface, 1);
+  $("n-v").textContent = fmt(st.vert, 2);
 
   const log = $("log"), end = r.log.length ? r.log[r.log.length - 1] : "";
   if (r.log.length !== lastLogLen || end !== lastLogEnd) {

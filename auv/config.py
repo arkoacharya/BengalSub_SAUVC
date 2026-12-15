@@ -40,9 +40,10 @@ class DepthCfg:
     kp: float = 1.6
     ki: float = 0.25
     kd: float = 0.9
-    i_limit: float = 0.3
-    max_out: float = 0.6
-    hover_bias: float = 0.0
+    i_limit: float = 0.4
+    max_out: float = 0.9
+    hover_bias: float = 0.2
+    descent_push: float = 0.3
 
 
 @dataclass
@@ -125,6 +126,12 @@ class Config:
                              "or from 0.1 to below safety.max_depth_m")
         if self.link.pressure_msg not in PRESSURE_MSGS + ("auto",):
             raise ValueError(f"link.pressure_msg must be auto or one of {PRESSURE_MSGS}")
+        if not 0.0 < d.max_out <= 1.0:
+            raise ValueError("depth.max_out must be within 0..1 (1 = full vertical thrust)")
+        if not -1.0 <= d.hover_bias <= 1.0 or not 0.0 <= d.descent_push <= 1.0:
+            raise ValueError("depth.hover_bias must be within -1..1 and depth.descent_push within 0..1")
+        if not 950.0 <= d.water_density <= 1050.0:
+            raise ValueError("depth.water_density must be 950..1050 kg/m^3 (fresh ~997, sea ~1025)")
         if m.flight_mode not in FLIGHT_MODES:
             raise ValueError(f"mission.flight_mode must be one of {FLIGHT_MODES}")
         if m.turn_direction not in ("cw", "ccw"):
