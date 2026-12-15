@@ -102,6 +102,33 @@ class TestMission(unittest.TestCase):
         self.assertLess(max(abs(d - cfg.depth.target_m) for d in legs), 0.1)
         self.assertLess(abs(wrap180(v.state.heading - (m.base_heading + 180))), 10)
 
+    def test_surface_run_depth_zero(self):
+        # depth 0: no descent, vertical neutral, straight forward for the set time, heading held
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.depth.target_m = 0.0
+        cfg.mission.turn_deg = 0.0
+        cfg.mission.forward2_s = 0.0
+        cfg.validate()
+        self.assertTrue(cfg.surface_run)
+        cfg, clock, v, m = make(cfg)
+        trace = run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        states = [st for _, st, *_ in trace]
+        self.assertNotIn("DESCEND", states)
+        self.assertNotIn("TURN", states)
+        self.assertTrue(all(z == 0.0 for z in v.sent_z))
+        self.assertLess(max(d for _, _, d, _, _ in trace), 0.1)     # stays at the surface
+        ts = [t for t, st, *_ in trace if st == "FORWARD1"]
+        self.assertAlmostEqual(ts[-1] - ts[0], cfg.mission.forward1_s, delta=0.15)
+        hs = [h for _, st, _, h, _ in trace if st == "FORWARD1"]
+        self.assertLess(max(abs(wrap180(h - m.base_heading)) for h in hs), 10)
+
+    def test_depth_between_0_and_01_rejected(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.depth.target_m = 0.05
+        with self.assertRaises(ValueError):
+            cfg.validate()
+
     def test_defaults_are_pi_i2c_companion(self):
         cfg = load(os.path.join(HERE, "..", "config.toml"))
         self.assertEqual((cfg.depth.source, cfg.depth.mode, cfg.heading.mode), ("i2c", "companion", "companion"))

@@ -113,7 +113,7 @@ def main() -> int:
     log(f"heading {s.heading:.1f} deg | depth {s.depth:.2f} m | mode {s.mode}")
     log(f"control: ArduSub mode {cfg.flight_mode}, Bar30 via {cfg.depth.source}, depth hold by {cfg.depth.mode}, "
         f"heading hold by {cfg.heading.mode}")
-    log(f"plan: depth {cfg.depth.target_m} m, fwd {m.forward1_s}s @ {m.forward_power}, "
+    log(f"plan: depth {'0 (SURFACE RUN, no descent)' if cfg.surface_run else str(cfg.depth.target_m) + ' m'}, fwd {m.forward1_s}s @ {m.forward_power}, "
         f"stop {m.stop_s}s, turn {m.turn_deg} {m.turn_direction}, fwd {m.forward2_s}s, "
         f"timeout {m.mission_timeout_s}s")
 
@@ -146,7 +146,7 @@ def main() -> int:
         publish(phase="running", state=ms.state, reason=ms.reason,
                 t=round(t - ms.t0, 1) if ms.t0 is not None else 0.0,
                 in_state=round(t - ms.state_t, 1),
-                depth=r(st.depth, 3), depth_sp=r(ms.depth.setpoint, 3),
+                depth=r(st.depth, 3), depth_sp=0.0 if cfg.surface_run else r(ms.depth.setpoint, 3),
                 heading=r(st.heading, 1),
                 heading_sp=r(ms.heading.setpoint, 1) if ms.base_heading is not None else None,
                 roll=r(st.roll, 1), pitch=r(st.pitch, 1),

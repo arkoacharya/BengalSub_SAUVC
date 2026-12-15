@@ -120,8 +120,13 @@ class QualificationMission:
             self.base_heading = s.heading
             self.heading.hold(s.heading)
             self.depth.reset(max(0.0, s.depth))
-            self.log(f"armed. base heading {s.heading:.1f} deg, target depth {self.depth.target:.2f} m")
-            self._enter("DESCEND", now)
+            if self.cfg.surface_run:
+                self.log(f"armed. base heading {s.heading:.1f} deg, surface run: no descent, "
+                         "vertical thrusters neutral")
+                self._enter("FORWARD1", now)
+            else:
+                self.log(f"armed. base heading {s.heading:.1f} deg, target depth {self.depth.target:.2f} m")
+                self._enter("DESCEND", now)
             return self.state
 
         # --- states with active depth + heading hold ---
@@ -143,7 +148,10 @@ class QualificationMission:
                 self._enter("STOP1", now)
 
         elif self.state == "STOP1":
-            if elapsed >= m.stop_s:
+            if elapsed >= m.stop_s and m.turn_deg == 0:
+                self.log("turn angle 0: no turn")
+                self._enter("FORWARD2", now)
+            elif elapsed >= m.stop_s:
                 sign = 1.0 if m.turn_direction == "cw" else -1.0
                 goal = self.heading.turn_by(sign * m.turn_deg, m.turn_rate_dps)
                 self.log(f"turning {m.turn_direction} to {goal:.1f} deg")
@@ -175,7 +183,9 @@ class QualificationMission:
                 self.v.disarm()
                 return self.state
 
-        if self.cfg.depth.mode == "autopilot":
+        if self.cfg.surface_run:
+            vert = 0.0     # surface run: vertical thrusters neutral, the vehicle floats
+        elif self.cfg.depth.mode == "autopilot":
             vert = 0.0     # z neutral: ArduSub holds the target we send
             self.v.send_depth_target(self.depth.advance(s.depth, dt))
         else:
@@ -189,7 +199,7 @@ class QualificationMission:
         self.v.send_control(forward=self.fwd, vertical_down=vert, yaw=yaw)
         if self._csv:
             self._csv.writerow([f"{now - self.t0:.3f}", self.state, f"{s.depth:.3f}",
-                                f"{self.depth.setpoint:.3f}", f"{s.bar30_depth:.3f}",
+                                f"{self.depth.setpoint or 0.0:.3f}", f"{s.bar30_depth:.3f}",
                                 f"{s.heading:.1f}", f"{self.heading.setpoint:.1f}",
                                 f"{self.fwd:.2f}", f"{vert:.3f}", f"{yaw:.3f}",
                                 f"{s.roll:.1f}", f"{s.pitch:.1f}", int(s.armed), s.mode])

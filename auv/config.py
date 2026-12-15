@@ -93,6 +93,11 @@ class Config:
     safety: SafetyCfg = field(default_factory=SafetyCfg)
 
     @property
+    def surface_run(self) -> bool:
+        """depth.target_m = 0: stay at the surface. No descent, vertical thrusters neutral."""
+        return self.depth.target_m == 0.0
+
+    @property
     def flight_mode(self) -> str:
         """ArduSub mode for the run: ALT_HOLD when ArduSub holds depth, else STABILIZE."""
         return "ALT_HOLD" if self.depth.mode == "autopilot" else "STABILIZE"
@@ -112,8 +117,9 @@ class Config:
         if self.heading.mode == "autopilot" and d.mode != "autopilot":
             raise ValueError('heading.mode = "autopilot" needs depth.mode = "autopilot": ArduSub '
                              'only takes a heading target (SET_ATTITUDE_TARGET) in ALT_HOLD')
-        if not 0.1 <= d.target_m < s.max_depth_m:
-            raise ValueError("depth.target_m must be >= 0.1 and below safety.max_depth_m")
+        if d.target_m != 0.0 and not 0.1 <= d.target_m < s.max_depth_m:
+            raise ValueError("depth.target_m must be 0 (surface run: no descent) "
+                             "or from 0.1 to below safety.max_depth_m")
         if self.link.pressure_msg not in PRESSURE_MSGS + ("auto",):
             raise ValueError(f"link.pressure_msg must be auto or one of {PRESSURE_MSGS}")
         if m.turn_direction not in ("cw", "ccw"):

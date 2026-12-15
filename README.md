@@ -239,6 +239,10 @@ address, and shows the panel's console with the run output. Open
   (vehicle floating at the surface, Bar30 just under water), counts down
   `start_delay_s`, arms and runs. Pressing RUN is the GO.
 * **SIM RUN**: the same mission against the simulator in real time. Nothing arms.
+* **Surface run**: set *Target depth* to **0**. No descent; the vertical
+  thrusters stay neutral and only heading hold and forward thrust run. Set
+  *Turn angle* to 0 to skip the turn and *Forward leg 2* to 0 for a single
+  straight leg.
 * **KILL** (or Esc): kill file + stop; the run aborts and disarms. If it has
   not exited in 3 s the panel kills it and force-disarms the Pixhawk
   (`tools/disarm.py`). Works only while the network reaches the Pi: **in the
