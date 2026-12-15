@@ -151,7 +151,8 @@ def main() -> int:
                 heading_sp=r(ms.heading.setpoint, 1) if ms.base_heading is not None else None,
                 roll=r(st.roll, 1), pitch=r(st.pitch, 1),
                 armed=bool(st.armed), mode=st.mode, fwd=ms.fwd, vert=r(ms.vert, 2),
-                pressure=r(st.pressure_hpa, 1), surface=r(getattr(vehicle, "surface_hpa", None), 1))
+                pressure=r(st.pressure_hpa, 1), surface=r(getattr(vehicle, "surface_hpa", None), 1),
+                pwm=list(st.servo[2:10]) if st.servo else None)
 
     final = run_loop(mission, vehicle, cfg.safety.loop_hz, clock=clock_fn, sleep=sleep_fn, on_tick=on_tick)
     publish(phase="finished", state=final, reason=mission.reason, armed=bool(vehicle.state.armed))

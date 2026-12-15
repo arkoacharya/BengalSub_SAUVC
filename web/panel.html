@@ -36,7 +36,12 @@
   #kill { background: var(--kill); border-color: var(--kill); font-size: 26px; font-weight: 800; padding: 22px;
           grid-column: 1 / -1; letter-spacing: .08em; }
   #kill:hover { background: var(--kill-hi); }
-  #simrun { font-size: 15px; }
+  #simrun, #checkbar, #thrust { font-size: 15px; }
+  #thrust.confirm { background: var(--warn); border-color: var(--warn); color: #111; }
+  .pwm { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; font-size: 12px; align-content: center; }
+  .pwm div { background: #11171d; border-radius: 6px; padding: 4px 6px; text-align: center; font-variant-numeric: tabular-nums; }
+  .pwm div.v { outline: 1px solid var(--acc); }
+  .pwm b { display: block; font-size: 15px; }
   .note { color: var(--dim); font-size: 13px; margin: 10px 0 0; }
   .state { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
   #phase { font-size: 28px; font-weight: 700; }
@@ -88,6 +93,8 @@
       <button id="run">RUN</button>
       <button id="simrun" title="Runs the same mission against the simulator, in real time. Nothing arms.">SIM RUN<br><small>simulator, nothing arms</small></button>
       <button id="checkbar" title="Reads the Bar30 for 60 s (zeroed at start) and shows the pressure live. Nothing arms. KILL stops it.">CHECK BAR30<br><small>live pressure, 60 s</small></button>
+      <button id="thrust" title="Arms, pushes straight down at Max vertical thrust for 5 s, shows depth and thruster PWM, disarms. Vehicle in the water at the surface.">THRUST TEST<br><small>full down 5 s, shows PWM</small></button>
+      <div class="pwm" id="pwm"></div>
       <button id="kill">KILL</button>
     </div>
     <p class="note">RUN saves the values below, zeroes the depth straight away (vehicle floating at the surface,
@@ -231,6 +238,18 @@ $("run").onclick = () => {
   start(false);
 };
 $("simrun").onclick = () => start(true);
+$("thrust").onclick = async () => {
+  const b = $("thrust");
+  if (!b.classList.contains("confirm")) {
+    b.classList.add("confirm"); b.innerHTML = "CONFIRM: in water, at surface?";
+    setTimeout(() => { b.classList.remove("confirm"); b.innerHTML = "THRUST TEST<br><small>full down 5 s, shows PWM</small>"; }, 4000);
+    return;
+  }
+  b.classList.remove("confirm"); b.innerHTML = "THRUST TEST<br><small>full down 5 s, shows PWM</small>";
+  try { await api("/api/thrust_test", { values: values() }); dirty = false; msg("thrust test started"); lastLogLen = -1; }
+  catch (err) { msg(err.message, true); }
+  poll();
+};
 $("checkbar").onclick = async () => {
   try { await api("/api/check_bar30", { values: values() }); dirty = false; msg("Bar30 check started"); lastLogLen = -1; }
   catch (err) { msg(err.message, true); }
@@ -260,12 +279,13 @@ function renderState(s) {
   else $("c-bar").hidden = true;
   $("c-kf").hidden = !hw.kill_file_present;
 
-  $("run").disabled = running; $("simrun").disabled = running; $("checkbar").disabled = running;
+  $("run").disabled = running; $("simrun").disabled = running; $("checkbar").disabled = running; $("thrust").disabled = running;
   $("save").disabled = running; $("reset").disabled = running; $("fs").disabled = running;
 
   let phase = "idle";
   if (running) phase = st.phase === "running" ? st.state : (st.phase || "starting");
   else if (r.started && r.kind === "bar30") phase = "Bar30 check ended";
+  else if (r.started && r.kind === "thrust") phase = "thrust test " + (st.state || "ended");
   else if (r.started) phase = st.state || (r.exit_code === 0 ? "DONE" : "stopped");
   $("phase").textContent = phase;
   $("sim").hidden = !(r.started && r.sim && r.kind !== "bar30");
@@ -273,7 +293,7 @@ function renderState(s) {
   $("armed").textContent = armed ? "ARMED" : "DISARMED";
   $("armed").className = armed ? "on" : "off";
   let reason = st.reason || "";
-  if (!running && r.started && !st.state && r.exit_code && r.kind !== "bar30") reason = `run exited (code ${r.exit_code}) before the mission started: see output`;
+  if (!running && r.started && !st.state && r.exit_code && r.kind === "mission") reason = `run exited (code ${r.exit_code}) before the mission started: see output`;
   $("reason").textContent = reason;
 
   const idx = STEPS.indexOf(st.state);
@@ -293,6 +313,9 @@ function renderState(s) {
   $("n-p").textContent = fmt(st.pressure, 1);
   $("n-p0").textContent = fmt(st.surface, 1);
   $("n-v").textContent = fmt(st.vert, 2);
+  // thruster PWM, outputs 3-10 (motors 1-8); 7-10 are the vertical ones
+  $("pwm").innerHTML = (st.pwm || [0,0,0,0,0,0,0,0]).map((p, i) =>
+    `<div class="${i >= 4 ? "v" : ""}">out ${i + 3}<b>${p || "–"}</b></div>`).join("");
 
   const log = $("log"), end = r.log.length ? r.log[r.log.length - 1] : "";
   if (r.log.length !== lastLogLen || end !== lastLogEnd) {

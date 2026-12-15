@@ -51,7 +51,7 @@ PARAMS = [
     ("Mission", "mission", "turn_deg", "Turn angle (0 = no turn)", "deg"),
     ("Mission", "mission", "turn_direction", "Turn direction", "cw = right"),
     ("Mission", "mission", "turn_rate_dps", "Turn rate", "deg/s"),
-    ("Mission", "mission", "flight_mode", "ArduSub mode", "MANUAL = no levelling"),
+    ("Mission", "mission", "flight_mode", "ArduSub mode (MANUAL = no levelling)", ""),
     ("Mission", "depth", "target_m", "Target depth (0 = stay at the surface)", "m"),
     ("Mission", "mission", "start_delay_s", "Countdown after RUN, before arming", "s"),
     ("Mission", "mission", "stop_s", "Stop between leg 1 and the turn", "s"),
@@ -205,7 +205,10 @@ class Runner:
                 os.remove(STATUS_FILE)
             except FileNotFoundError:
                 pass
-            if kind == "bar30":
+            if kind == "thrust":
+                cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "thrust_test.py"), "--no-prompt",
+                       "--status-file", STATUS_FILE] + (["--sim"] if sim else [])
+            elif kind == "bar30":
                 cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "check_bar30.py"), "--config",
                        "--duration", "60", "--status-file", STATUS_FILE]
                 sim = True                      # nothing to disarm
@@ -215,7 +218,8 @@ class Runner:
                 if sim:
                     cmd += ["--sim", "--realtime"]
             self.lines.clear()
-            what = "Bar30 CHECK" if kind == "bar30" else ("SIM " if sim else "") + "RUN"
+            what = {"bar30": "Bar30 CHECK", "thrust": "THRUST TEST"}.get(kind, "RUN")
+            what = ("SIM " if sim and kind != "bar30" else "") + what
             self.note(f"{what} pressed: starting " + " ".join(cmd[2:]))
             self.kind = kind
             env = dict(os.environ, PYTHONUNBUFFERED="1")
@@ -398,6 +402,13 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("values"):
                     save_params(body["values"])
                 RUNNER.start(sim=bool(body.get("sim")))
+                return self._json({"ok": True})
+            if path == "/api/thrust_test":
+                if RUNNER.running():
+                    raise RuntimeError("a run is in progress")
+                if body.get("values"):
+                    save_params(body["values"])
+                RUNNER.start(sim=bool(body.get("sim")), kind="thrust")
                 return self._json({"ok": True})
             if path == "/api/check_bar30":
                 if RUNNER.running():

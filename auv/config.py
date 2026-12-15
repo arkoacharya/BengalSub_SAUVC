@@ -41,9 +41,9 @@ class DepthCfg:
     ki: float = 0.25
     kd: float = 0.9
     i_limit: float = 0.4
-    max_out: float = 0.9
-    hover_bias: float = 0.2
-    descent_push: float = 0.3
+    max_out: float = 1.0
+    hover_bias: float = 0.5
+    descent_push: float = 0.5
 
 
 @dataclass

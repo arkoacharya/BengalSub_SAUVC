@@ -46,10 +46,10 @@ kp = 1.6                       # GUESS  output per metre of error
 ki = 0.25                      # GUESS
 kd = 0.9                       # GUESS  (on measured depth rate)
 i_limit = 0.4                  # max integrator contribution
-max_out = 0.9                  # clamp, fraction of full vertical thrust (1.0 = all of it)
-hover_bias = 0.2               # GUESS  constant push down, always on; cancels positive buoyancy.
+max_out = 1.0                  # clamp, fraction of full vertical thrust (1.0 = all of it)
+hover_bias = 0.5               # GUESS  constant push down, always on; cancels positive buoyancy.
                                #        Once it holds depth, set it to about the average `vert` in the CSV.
-descent_push = 0.3             # GUESS  extra push down on top of hover_bias until the vehicle first
+descent_push = 0.5             # GUESS  extra push down on top of hover_bias until the vehicle first
                                #        reaches the target depth (then the PID takes over)
 
 [heading]

@@ -252,6 +252,14 @@ address, and shows the panel's console with the run output. Open
   total (1.0 = full). The status shows the live vertical command: if it sits
   at the max and the vehicle still won't sink, it needs more thrust or less
   buoyancy. Check `JS_GAIN_DEFAULT` = 1.0 on the Pixhawk, or every command is halved.
+* **THRUST TEST** (press twice): arms, pushes straight down at *Max vertical
+  thrust* for 5 s with no PID, shows depth and the PWM ArduSub outputs on
+  outputs 3-10 (7-10 are the vertical thrusters), disarms, and says which it
+  is: PWM about 400 us from 1500 = full thrust, so a vehicle that still floats
+  is too buoyant or has a thruster pushing the wrong way; much less = ArduSub
+  scales it down (run `tools/set_pixhawk_params.py`: JS_GAIN_DEFAULT,
+  JS_GAIN_MAX, JS_THR_GAIN, RC3_MIN/MAX). Also `python3 tools/thrust_test.py`.
+  The PWM boxes also update during a run.
 * **Pressure sensor**: water density, Bar30 model, I2C bus. **CHECK BAR30**
   reads it for 60 s (zeroed at the start) and shows pressure and depth live;
   a run shows pressure and the surface zero too.

@@ -52,6 +52,8 @@ class VehicleState:
     bar30_depth: float = float("nan")  # m, from raw Bar30 pressure; logged in both modes
     ap_alt: float = float("nan")     # VFR_HUD.alt, m (negative under water)
     ap_alt_t: float = 0.0
+    servo: tuple = ()                # SERVO_OUTPUT_RAW: PWM us of outputs 1..16 (0 = not sent)
+    servo_t: float = 0.0
 
 
 def to_thrust_axes(forward: float, lateral: float, vertical_down: float, yaw: float):
@@ -111,6 +113,10 @@ class MavVehicle:
             self.m.mav.command_long_send(self.m.target_system, self.m.target_component,
                                          mu.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                                          msg_id, 50_000, 0, 0, 0, 0, 0)  # 20 Hz
+        # thruster PWM actually commanded by ArduSub, for the panel / logs
+        self.m.mav.command_long_send(self.m.target_system, self.m.target_component,
+                                     mu.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+                                     mu.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW, 200_000, 0, 0, 0, 0, 0)  # 5 Hz
 
     def _resolve_pressure_source(self, listen_s: float = 3.0) -> None:
         """Listen briefly, then pick (auto) or confirm (explicit) the Bar30 message."""
@@ -192,6 +198,9 @@ class MavVehicle:
             s.yaw_rate = math.degrees(msg.yawspeed)
             s.roll, s.pitch = math.degrees(msg.roll), math.degrees(msg.pitch)
             s.att_t = now
+        elif t == "SERVO_OUTPUT_RAW" and getattr(msg, "port", 0) == 0:
+            s.servo = tuple(getattr(msg, f"servo{i}_raw", 0) or 0 for i in range(1, 17))
+            s.servo_t = now
         elif t == "VFR_HUD":
             s.ap_alt, s.ap_alt_t = msg.alt, now
             if self.depth_mode == "autopilot" and self.surface_alt is not None:
