@@ -110,4 +110,10 @@ for _ in range(10):
     v.poll(); time.sleep(0.01)
 print('i2c depth', round(v.state.depth, 3), 'rate', round(v.state.depth_rate, 2))
 assert abs(v.state.depth - 0.45) < 0.005
+v.m.close()
+
+# 5) heading bench test: no depth sensor needed at all
+v = MavVehicle(LinkCfg(url='udpin:127.0.0.1:14650'), 997.0, log=print, depth_mode='none')
+v.connect(timeout=5)
+assert v.pressure_msg is None and abs(v.state.heading - 270) < 0.1
 st['stop'] = True; print('MAVLINK LOOPBACK OK')

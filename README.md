@@ -60,6 +60,7 @@ config.toml         every number: depth, gains, durations, power, timeouts
 tools/check_link.py        bench check of the Pixhawk link, never arms
 tools/check_bar30.py       bench check of the Bar30 on I2C, no Pixhawk needed
 tools/set_pixhawk_params.py  sets the ArduSub parameters below (writes only with --apply)
+tools/bench_test.py        single-axis tests: heading hold or depth hold alone (auv/bench.py)
 tests/              offline tests (simulator, Bar30 driver, fake-ArduSub MAVLink loopback)
 ```
 
@@ -173,6 +174,41 @@ python3 tools/check_link.py               # Pixhawk: mode, heading, roll/pitch
 python3 tools/set_pixhawk_params.py       # shows which parameters still need changing
 ```
 Rotate the vehicle by hand: the heading should follow (clockwise = increasing).
+
+## Single-axis tests (do these before the full run)
+
+Check and tune one controller at a time. Both tests use the gains in
+`config.toml`, so what you tune here is what the mission uses. Both have the
+same safety as the mission: GO, then countdown, then kill file / Ctrl-C /
+kill switch, plus a hard timeout. Each run writes a CSV to `logs/`.
+
+**Heading straightening:**
+```bash
+python3 tools/bench_test.py heading                 # forward 0.2, vertical neutral, 60 s
+python3 tools/bench_test.py heading --power 0       # hold heading in place
+python3 tools/bench_test.py heading --mode MANUAL   # vertical thrusters fully off
+```
+At arming it locks the current heading and drives slowly forward. Push the
+bow sideways: it should turn back and settle within a few degrees. The terminal
+shows heading, locked heading, error and yaw command twice a second.
+* In STABILIZE (the default, same as the mission) the vertical thrusters only
+  make ArduSub's small levelling corrections.
+* In MANUAL they stay off. Yaw behaves a little differently there (direct
+  thrust instead of a rate command), so do the final tuning in STABILIZE.
+* If it turns the wrong way, or oscillates, lower `[heading] kp` or add `kd`.
+
+**Depth hold:**
+```bash
+python3 tools/bench_test.py depth --depth 0.3       # hold 0.3 m, vertical thrusters only, 60 s
+```
+Zero the depth at the surface (Enter), then type GO. It eases down to the
+target and holds it with no forward and no yaw command. Push it deeper or lift
+it: it should come back. It aborts if the depth passes `safety.max_depth_m`
+(1.0 m) or the Bar30 stops reading.
+* Raise `[depth] kp` until it bobs, back off about 40 %, add `kd`, then a
+  little `ki`. Set `hover_bias` to the average `vert` once it holds.
+
+Add `--sim` to either test to try it in the simulator first.
 
 ## Running in the pool
 

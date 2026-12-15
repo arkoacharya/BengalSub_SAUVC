@@ -120,6 +120,9 @@ class MavVehicle:
             time.sleep(0.02)
         seen = ", ".join(f"{k}={v:.1f} hPa" for k, v in sorted(self.seen_pressure.items())) or "none"
         self.log(f"pressure messages seen: {seen}")
+        if self.depth_mode == "none":       # bench tests that do not use depth
+            self.pressure_msg = None
+            return
         if self.depth_reader is not None:
             self.pressure_msg = None        # MAVLink pressures are ignored
             sample = self.depth_reader.latest()
