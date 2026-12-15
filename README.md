@@ -76,8 +76,9 @@ later (sensor, depth, heading, mission) if vision needs it for the finals.
 | white (SDA) | pin 3 (GPIO2 / SDA1) |
 | green (SCL) | pin 5 (GPIO3 / SCL1) |
 
-Turn on I2C (`sudo raspi-config` > Interface Options > I2C), reboot, then
-check that `sudo apt install -y i2c-tools && i2cdetect -y 1` shows **76**.
+I2C: on Ubuntu it is on by default (`dtparam=i2c_arm=on` in
+`/boot/firmware/config.txt`). On Raspberry Pi OS, turn it on with
+`sudo raspi-config` > Interface Options > I2C. Reboot, then check that `sudo apt install -y i2c-tools && i2cdetect -y 1` shows **76**.
 
 ### Pixhawk 6X (QGroundControl)
 1. Flash the current stable **ArduSub**. Set the frame to **Vectored6DOF**.
@@ -138,11 +139,16 @@ Do not set `SERVO1/2_FUNCTION` to a motor later, or that motor will be driven
 from two pins.
 
 ### Raspberry Pi
-Raspberry Pi OS Bookworm (Python 3.11). Any Python from 3.8 works.
+Ubuntu 22.04 / 24.04 for Raspberry Pi, or Raspberry Pi OS. Any Python from 3.8 works.
 
 ```bash
 sudo apt install -y git python3-venv python3-pip tmux i2c-tools
-sudo usermod -aG dialout,i2c $USER      # serial + I2C access; log out and back in
+sudo usermod -aG dialout $USER          # serial port access
+getent group i2c && sudo usermod -aG i2c $USER   # I2C access (if the group exists)
+# log out and back in (or reboot) so the groups apply
+
+# Ubuntu only: ModemManager grabs /dev/ttyACM* and garbles MAVLink
+sudo systemctl disable --now ModemManager
 
 git clone https://github.com/arkoacharya/BengalSub_SAUVC.git ~/BengalSub_SAUVC
 cd ~/BengalSub_SAUVC

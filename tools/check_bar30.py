@@ -25,7 +25,7 @@ def main():
         reader = Bar30Reader(Bar30(bus=a.bus)).start()
     except (OSError, RuntimeError) as exc:
         raise SystemExit(f"Bar30 not found on /dev/i2c-{a.bus}: {exc}\n"
-                         f"Check wiring, that I2C is enabled (sudo raspi-config), "
+                         f"Check wiring, that I2C is enabled (Ubuntu: on by default; Pi OS: sudo raspi-config), "
                          f"and `i2cdetect -y {a.bus}` shows 76.")
     print("zeroing for 2 s: keep the sensor in air or at the surface...")
     time.sleep(0.3)
