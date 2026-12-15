@@ -37,10 +37,12 @@ echo "== offline tests"
 
 if [ -t 0 ]; then
   read -r -p "Start the web panel automatically at every boot? [y/N] " a
-  case "$a" in y|Y|yes) ./panel.sh autostart ;; esac
+  case "$a" in y|Y|yes|Yes|YES) ./panel.sh autostart || echo "WARNING: could not set up the boot start" ;; esac
 fi
 
 echo
 echo "Done."
 [ "$NEED_RELOGIN" = 1 ] && echo "Log out and back in (or reboot) once, so the new groups apply."
 echo "From now on, after SSH:   ~/BengalSub_SAUVC/panel.sh"
+echo "Starting it now ..."
+./panel.sh start || true

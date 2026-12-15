@@ -42,6 +42,9 @@ ensure_env() {
   fi
 }
 
+# The current crontab minus our line. Read fully before anything writes it.
+other_cron_lines() { { crontab -l 2>/dev/null || true; } | { grep -v "panel.sh start" || true; }; }
+
 running() { tmux has-session -t "$SESSION" 2>/dev/null; }
 
 start() {
@@ -86,10 +89,13 @@ case "${1:-}" in
   restart) stop; start ;;
   autostart)
     line="@reboot $DIR/panel.sh start >/tmp/auv_panel_boot.log 2>&1"
-    ( crontab -l 2>/dev/null | grep -v "panel.sh start" ; echo "$line" ) | crontab -
+    # (crontab -l fails when there is no crontab yet, and grep -v fails on no lines: both fine)
+    keep="$(other_cron_lines)"
+    { [ -n "$keep" ] && echo "$keep"; echo "$line"; } | crontab -
     echo "the panel now starts at boot (crontab: $line)" ;;
   noautostart)
-    ( crontab -l 2>/dev/null | grep -v "panel.sh start" ) | crontab - || true
+    keep="$(other_cron_lines)"
+    { [ -n "$keep" ] && echo "$keep"; true; } | crontab -
     echo "boot start removed" ;;
   *) sed -n '2,13p' "$0"; exit 1 ;;
 esac
