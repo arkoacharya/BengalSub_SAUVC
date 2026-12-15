@@ -13,6 +13,7 @@ else:  # Jetson JetPack 5/6 ships Python 3.8/3.10: use the tomli backport
 
 PRESSURE_MSGS = ("SCALED_PRESSURE", "SCALED_PRESSURE2", "SCALED_PRESSURE3")
 CONTROL_MODES = ("autopilot", "companion")
+FLIGHT_MODES = ("STABILIZE", "MANUAL")
 DEPTH_SOURCES = ("i2c", "mavlink")
 
 
@@ -58,6 +59,7 @@ class HeadingCfg:
 
 @dataclass
 class MissionCfg:
+    flight_mode: str = "STABILIZE"
     start_delay_s: float = 10.0
     descend_timeout_s: float = 25.0
     forward1_s: float = 15.0
@@ -99,8 +101,9 @@ class Config:
 
     @property
     def flight_mode(self) -> str:
-        """ArduSub mode for the run: ALT_HOLD when ArduSub holds depth, else STABILIZE."""
-        return "ALT_HOLD" if self.depth.mode == "autopilot" else "STABILIZE"
+        """ArduSub mode for the run: ALT_HOLD when ArduSub holds depth, else mission.flight_mode
+        (STABILIZE: ArduSub keeps roll/pitch level; MANUAL: no levelling, raw thrust)."""
+        return "ALT_HOLD" if self.depth.mode == "autopilot" else self.mission.flight_mode
 
     def validate(self) -> None:
         d, m, s = self.depth, self.mission, self.safety
@@ -122,6 +125,8 @@ class Config:
                              "or from 0.1 to below safety.max_depth_m")
         if self.link.pressure_msg not in PRESSURE_MSGS + ("auto",):
             raise ValueError(f"link.pressure_msg must be auto or one of {PRESSURE_MSGS}")
+        if m.flight_mode not in FLIGHT_MODES:
+            raise ValueError(f"mission.flight_mode must be one of {FLIGHT_MODES}")
         if m.turn_direction not in ("cw", "ccw"):
             raise ValueError('mission.turn_direction must be "cw" or "ccw"')
         if not 0.0 <= m.forward_power <= 1.0:

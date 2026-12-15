@@ -123,6 +123,38 @@ class TestMission(unittest.TestCase):
         hs = [h for _, st, _, h, _ in trace if st == "FORWARD1"]
         self.assertLess(max(abs(wrap180(h - m.base_heading)) for h in hs), 10)
 
+    def test_manual_flight_mode(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.mission.flight_mode = "MANUAL"
+        cfg.validate()
+        self.assertEqual(cfg.flight_mode, "MANUAL")
+        cfg, clock, v, m = make(cfg)
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertEqual(v.state.mode, "MANUAL")
+        cfg.mission.flight_mode = "ACRO"
+        with self.assertRaises(ValueError):
+            cfg.validate()
+
+    def test_natural_roll_is_not_a_tilt_fault(self):
+        # rests rolled 50 deg (beyond max_tilt 45): tilt is measured from the start attitude
+        cfg, clock, v, m = make()
+        v.roll_offset = 50.0
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertAlmostEqual(m.tilt_ref[0], 50.0, delta=5)
+
+    def test_tilt_change_after_arming_aborts(self):
+        cfg, clock, v, m = make()
+
+        def hook(t, st):
+            if st == "FORWARD1":
+                v.roll_offset = 60.0
+        run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "ABORT")
+        self.assertIn("tilt", m.reason)
+        self.assertFalse(v.state.armed)
+
     def test_depth_between_0_and_01_rejected(self):
         cfg = load(os.path.join(HERE, "..", "config.toml"))
         cfg.depth.target_m = 0.05

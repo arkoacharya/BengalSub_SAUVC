@@ -69,6 +69,12 @@ max_out = 0.5
 tolerance_deg = 5.0            # "turn finished" band (both modes)
 
 [mission]
+# ArduSub mode for the run (with depth.mode = "companion"):
+# "STABILIZE": ArduSub keeps roll and pitch level (it fights a vehicle that rests rolled:
+#   do QGC's level calibration with the vehicle at its natural attitude).
+# "MANUAL": no levelling at all; the Pi's depth and heading PIDs still run. In MANUAL,
+#   MANUAL_CONTROL r is raw yaw thrust (not a rate), so the heading gains may need retuning.
+flight_mode = "STABILIZE"
 start_delay_s = 10.0           # after GO: time to let go of the vehicle at the wall
 descend_timeout_s = 25.0       # abort if depth not reached in this time
 forward1_s = 15.0

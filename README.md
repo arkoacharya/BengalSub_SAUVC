@@ -239,6 +239,13 @@ address, and shows the panel's console with the run output. Open
   (vehicle floating at the surface, Bar30 just under water), counts down
   `start_delay_s`, arms and runs. Pressing RUN is the GO.
 * **SIM RUN**: the same mission against the simulator in real time. Nothing arms.
+* **ArduSub mode**: STABILIZE (ArduSub keeps roll/pitch level) or MANUAL (no
+  levelling; the Pi's depth and heading PIDs still run). If STABILIZE fights a
+  vehicle that naturally rests rolled, first do QGC's level calibration with the
+  vehicle at that attitude. In MANUAL the yaw command is raw thrust, not a rate,
+  so the heading gains may need retuning (`bench_test.py heading --mode MANUAL`).
+  The tilt abort is measured from the attitude just before arming, so a natural
+  roll does not trigger it.
 * **Surface run**: set *Target depth* to **0**. No descent; the vertical
   thrusters stay neutral and only heading hold and forward thrust run. Set
   *Turn angle* to 0 to skip the turn and *Forward leg 2* to 0 for a single
@@ -286,7 +293,7 @@ mode. Open the CSV in a spreadsheet to tune.
   3. `touch /tmp/auv_kill` from any shell. The program refuses to start while this file exists.
 * **Automatic aborts:** mission timeout (100 s from arming), Pixhawk heartbeat
   lost (3 s), depth or attitude data older than 1 s, depth beyond 1.0 m (the
-  gate's bottom bar), roll or pitch beyond 45 deg, depth not reached within 25 s,
+  gate's bottom bar), roll or pitch moving more than 45 deg from the attitude at arming, depth not reached within 25 s,
   the autopilot disarming (kill switch or failsafe), mode change or arming refused,
   any exception.
 * On abort and at the end: neutral thrust, then force-disarm (sent 3 times). The

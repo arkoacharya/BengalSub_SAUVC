@@ -51,6 +51,7 @@ PARAMS = [
     ("Mission", "mission", "turn_deg", "Turn angle (0 = no turn)", "deg"),
     ("Mission", "mission", "turn_direction", "Turn direction", "cw = right"),
     ("Mission", "mission", "turn_rate_dps", "Turn rate", "deg/s"),
+    ("Mission", "mission", "flight_mode", "ArduSub mode", "MANUAL = no levelling"),
     ("Mission", "depth", "target_m", "Target depth (0 = stay at the surface)", "m"),
     ("Mission", "mission", "start_delay_s", "Countdown after RUN, before arming", "s"),
     ("Mission", "mission", "stop_s", "Stop between leg 1 and the turn", "s"),
@@ -61,7 +62,7 @@ PARAMS = [
     ("Timing and safety", "mission", "final_stop_s", "Stop before disarming at the end", "s"),
     ("Timing and safety", "mission", "mission_timeout_s", "Mission timeout, from arming", "s"),
     ("Timing and safety", "safety", "max_depth_m", "Abort deeper than", "m"),
-    ("Timing and safety", "safety", "max_tilt_deg", "Abort if roll/pitch beyond", "deg"),
+    ("Timing and safety", "safety", "max_tilt_deg", "Abort if roll/pitch moves more than (from start)", "deg"),
     ("Depth PID", "depth", "kp", "kp", "per m"),
     ("Depth PID", "depth", "ki", "ki", ""),
     ("Depth PID", "depth", "kd", "kd", "on depth rate"),
@@ -78,7 +79,7 @@ PARAMS = [
     ("Heading PID", "heading", "max_out", "max_out", "0..1"),
     ("Heading PID", "heading", "tolerance_deg", "Turn finished band", "deg"),
 ]
-CHOICES = {("mission", "turn_direction"): ["cw", "ccw"]}
+CHOICES = {("mission", "turn_direction"): ["cw", "ccw"], ("mission", "flight_mode"): ["STABILIZE", "MANUAL"]}
 EDITABLE = {(s, k) for _, s, k, _, _ in PARAMS}
 
 

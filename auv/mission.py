@@ -17,7 +17,7 @@ import os
 import time
 
 from .config import Config
-from .control import DepthController, HeadingController, wrap180
+from .control import DepthController, HeadingController, tilt_fault, wrap180
 
 FINISHED = ("DONE", "ABORT")
 
@@ -37,6 +37,7 @@ class QualificationMission:
         self.base_heading = None
         self.settle_since = None
         self.fwd = 0.0
+        self.tilt_ref = None      # (roll, pitch) just before arming: tilt abort is measured from it
         self._csv = None
         if csv_path:
             os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
@@ -76,8 +77,9 @@ class QualificationMission:
             return "vehicle disarmed (physical kill switch or autopilot failsafe)"
         if s.depth > c.max_depth_m:
             return f"depth {s.depth:.2f} m beyond max {c.max_depth_m} m"
-        if abs(s.roll) > c.max_tilt_deg or abs(s.pitch) > c.max_tilt_deg:
-            return f"tilt roll {s.roll:.0f} pitch {s.pitch:.0f} beyond {c.max_tilt_deg}"
+        tilt = tilt_fault(s.roll, s.pitch, self.tilt_ref, c.max_tilt_deg)
+        if tilt:
+            return tilt
         if self.arm_t is not None and now - self.arm_t > self.cfg.mission.mission_timeout_s:
             return "mission timeout"
         return None
@@ -105,6 +107,8 @@ class QualificationMission:
         if self.state == "COUNTDOWN":
             self.v.neutral()
             if elapsed >= m.start_delay_s:
+                self.tilt_ref = (s.roll, s.pitch)
+                self.log(f"start attitude: roll {s.roll:.1f}, pitch {s.pitch:.1f} deg")
                 self._enter("ARM", now)
             return self.state
 

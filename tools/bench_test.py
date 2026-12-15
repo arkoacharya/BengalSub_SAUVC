@@ -36,13 +36,15 @@ def main() -> int:
     ap.add_argument("--duration", type=float, default=60.0, help="seconds to run after arming (default 60)")
     ap.add_argument("--power", type=float, default=0.2, help="heading test: forward power 0..0.5 (default 0.2)")
     ap.add_argument("--depth", type=float, default=0.3, help="depth test: target depth in m (default 0.3)")
-    ap.add_argument("--mode", default="STABILIZE", choices=("STABILIZE", "MANUAL"),
-                    help="ArduSub mode (default STABILIZE, as in the mission)")
+    ap.add_argument("--mode", default=None, choices=("STABILIZE", "MANUAL"),
+                    help="ArduSub mode (default: mission.flight_mode, as in the mission)")
     ap.add_argument("--countdown", type=float, default=None, help="seconds between GO and arming")
     ap.add_argument("--sim", action="store_true", help="run against the built-in simulator")
     a = ap.parse_args()
 
     cfg = load(a.config, local_path(a.config))   # values set in the web panel apply here too
+    if a.mode is None:
+        a.mode = cfg.mission.flight_mode
     if a.countdown is not None:
         cfg.mission.start_delay_s = a.countdown
     if not 0.0 <= a.power <= 0.5:

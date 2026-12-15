@@ -27,6 +27,17 @@ def clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+def tilt_fault(roll: float, pitch: float, ref, limit_deg: float):
+    """Tilt abort, measured from `ref` = (roll, pitch) captured just before arming, so a
+    vehicle that naturally rests rolled (uneven buoyancy, no levelling in MANUAL) is not
+    aborted for that. Returns a reason string or None."""
+    r0, p0 = ref if ref is not None else (0.0, 0.0)
+    if abs(wrap180(roll - r0)) > limit_deg or abs(wrap180(pitch - p0)) > limit_deg:
+        return (f"tilt roll {roll:.0f} pitch {pitch:.0f}: more than {limit_deg:.0f} deg "
+                f"from the start attitude ({r0:.0f}, {p0:.0f})")
+    return None
+
+
 def wrap180(deg: float) -> float:
     """Wrap an angle to (-180, 180]."""
     d = math.fmod(deg + 180.0, 360.0)
