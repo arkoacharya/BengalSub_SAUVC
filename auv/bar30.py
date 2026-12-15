@@ -7,6 +7,13 @@ Wiring (Bar30 cable -> 40-pin header, same on a Raspberry Pi and a Jetson):
 The sensor answers at address 0x76. Find the bus with `i2cdetect -y -r <bus>`:
 Raspberry Pi = 1; Jetson Nano = 1; Jetson Orin Nano / AGX Orin = 7; Xavier NX = 8.
 
+Model: the Bar30 has the MS5837-30BA inside, the Bar02 the MS5837-02BA; the
+two need different maths. The PROM does not say reliably which one it is (the
+usual sensitivity heuristic misreads some 30BA units), so at start-up we take one
+reading, convert it both ways and keep the model that gives a believable
+air/surface pressure (700-1300 hPa). The wrong maths is off by a large factor.
+`model` = "30ba" or "02ba" forces it.
+
 A background thread reads the sensor continuously (about 45 Hz at OSR 4096) so
 the 20 Hz control loop never waits on the I2C conversion time. The maths follows
 the MS5837-30BA datasheet (first and second order compensation), as in Blue
@@ -24,8 +31,8 @@ _PROM_READ = 0xA0
 _CONVERT_D1 = 0x40   # + 2*osr
 _CONVERT_D2 = 0x50   # + 2*osr
 OSR_4096 = 4
-# PROM C1 (pressure sensitivity) ranges, from Blue Robotics / ArduPilot model detection
-_SENS_30BA = (26000, 37000)
+MODELS = ("auto", "30ba", "02ba")
+_PLAUSIBLE_HPA = (700.0, 1300.0)    # at the surface or in air, anywhere a pool can be
 
 
 def crc4(prom: list[int]) -> int:
@@ -61,14 +68,37 @@ def compute_30ba(c: list[int], d1: int, d2: int) -> tuple[float, float]:
     return pressure_mbar, (temp - ti) / 100.0
 
 
+def compute_02ba(c: list[int], d1: int, d2: int) -> tuple[float, float]:
+    """Raw ADC values -> (pressure hPa, temperature degC) for the 02BA (Bar02)."""
+    dt = d2 - c[5] * 256
+    sens = c[1] * 65536 + (c[3] * dt) / 128
+    off = c[2] * 131072 + (c[4] * dt) / 64
+    temp = 2000 + dt * c[6] / 8388608
+    ti = offi = sensi = 0.0
+    if temp < 2000:
+        ti = 11 * dt * dt / 34359738368
+        offi = 31 * (temp - 2000) ** 2 / 8
+        sensi = 63 * (temp - 2000) ** 2 / 32
+    off2, sens2 = off - offi, sens - sensi
+    pressure_mbar = ((d1 * sens2) / 2097152 - off2) / 32768 / 100.0
+    return pressure_mbar, (temp - ti) / 100.0
+
+
+_COMPUTE = {"30ba": compute_30ba, "02ba": compute_02ba}
+
+
 class Bar30:
     """Blocking driver. Use Bar30Reader in the control program."""
 
-    def __init__(self, bus: int = 1, address: int = ADDR, osr: int = OSR_4096, smbus=None):
+    def __init__(self, bus: int = 1, address: int = ADDR, osr: int = OSR_4096, smbus=None,
+                 model: str = "auto", log=print):
+        if model not in MODELS:
+            raise ValueError(f"model must be one of {MODELS}")
         if smbus is None:
             from smbus2 import SMBus   # imported here so the sim/tests run without it
             smbus = SMBus(bus)
         self.bus, self.addr, self.osr = smbus, address, osr
+        self.model, self.log = model, log
         self.prom: list[int] = []
 
     def init(self) -> None:
@@ -80,10 +110,21 @@ class Bar30:
             prom.append(((w & 0xFF) << 8) | (w >> 8))   # SMBus words are little-endian
         if (prom[0] >> 12) != crc4(prom):
             raise RuntimeError("Bar30 PROM CRC failed: check wiring / bus / address 0x76")
-        if not _SENS_30BA[0] <= prom[1] <= _SENS_30BA[1]:
-            raise RuntimeError(f"sensor at 0x{self.addr:02x} does not look like a Bar30 (MS5837-30BA); "
-                               f"C1={prom[1]}. A Bar02 needs different maths.")
         self.prom = prom
+        if self.model == "auto":
+            self.model = self._detect_model()
+
+    def _detect_model(self) -> str:
+        d1, d2 = self._adc(_CONVERT_D1), self._adc(_CONVERT_D2)
+        lo, hi = _PLAUSIBLE_HPA
+        results = {m: f(self.prom, d1, d2)[0] for m, f in _COMPUTE.items()}
+        ok = [m for m, p in results.items() if lo <= p <= hi]
+        seen = ", ".join(f"{m.upper()} maths -> {p:.0f} hPa" for m, p in results.items())
+        if len(ok) != 1:
+            raise RuntimeError(f"cannot tell the sensor model ({seen}). Start it in air or at the surface, "
+                               "or set depth.bar30_model in config.toml.")
+        self.log(f"pressure sensor is an MS5837-{ok[0].upper()} ({seen}, C1={self.prom[1]})")
+        return ok[0]
 
     def _adc(self, cmd: int) -> int:
         self.bus.write_byte(self.addr, cmd + 2 * self.osr)
@@ -95,7 +136,7 @@ class Bar30:
         """One measurement: (pressure hPa, temperature degC)."""
         d1 = self._adc(_CONVERT_D1)
         d2 = self._adc(_CONVERT_D2)
-        return compute_30ba(self.prom, d1, d2)
+        return _COMPUTE[self.model](self.prom, d1, d2)
 
 
 class Bar30Reader:

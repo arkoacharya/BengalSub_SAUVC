@@ -29,6 +29,7 @@ class DepthCfg:
     mode: str = "companion"
     source: str = "i2c"
     i2c_bus: int = 1
+    bar30_model: str = "auto"
     water_density: float = 997.0
     target_m: float = 0.45
     descent_rate_mps: float = 0.15
@@ -102,6 +103,8 @@ class Config:
                 raise ValueError(f'{name}.mode must be one of {CONTROL_MODES}')
         if d.source not in DEPTH_SOURCES:
             raise ValueError(f"depth.source must be one of {DEPTH_SOURCES}")
+        if d.bar30_model not in ("auto", "30ba", "02ba"):
+            raise ValueError('depth.bar30_model must be "auto", "30ba" or "02ba"')
         if d.mode == "autopilot" and d.source != "mavlink":
             raise ValueError('depth.mode = "autopilot" (ALT_HOLD) needs the Bar30 on the Pixhawk: '
                              'set depth.source = "mavlink"')

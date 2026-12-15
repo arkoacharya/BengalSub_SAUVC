@@ -27,6 +27,9 @@ source_component = 191
 # "mavlink": on the Pixhawk's I2C, read from MAVLink (see link.pressure_msg).
 source = "i2c"
 i2c_bus = 1                    # /dev/i2c-1 = header pins 3/5 on a Raspberry Pi
+# MS5837 variant inside the sensor: "auto" (start it in air or at the surface),
+# or force "30ba" (Bar30) / "02ba" (Bar02). The start-up log says which was found.
+bar30_model = "auto"
 # Who holds depth:
 # "companion": ArduSub STABILIZE; the PID below (kp..hover_bias) runs on the Pi
 #   and drives the vertical thrusters through MANUAL_CONTROL z.

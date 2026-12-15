@@ -19,14 +19,17 @@ G = 9.80665
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bus", type=int, default=1, help="I2C bus number (/dev/i2c-N); Raspberry Pi = 1")
+    ap.add_argument("--model", default="auto", choices=("auto", "30ba", "02ba"),
+                    help="MS5837 variant; auto picks the one that reads a surface pressure")
     ap.add_argument("--density", type=float, default=997.0, help="water density kg/m^3")
     a = ap.parse_args()
     try:
-        reader = Bar30Reader(Bar30(bus=a.bus)).start()
+        reader = Bar30Reader(Bar30(bus=a.bus, model=a.model)).start()
     except (OSError, RuntimeError) as exc:
         raise SystemExit(f"Bar30 not found on /dev/i2c-{a.bus}: {exc}\n"
                          f"Check wiring, that I2C is enabled (Ubuntu: on by default; Pi OS: sudo raspi-config), "
                          f"and `i2cdetect -y {a.bus}` shows 76.")
+    print(f"model in use: MS5837-{reader.sensor.model.upper()}")
     print("zeroing for 2 s: keep the sensor in air or at the surface...")
     time.sleep(0.3)
     zero, n, last = 0.0, 0, None

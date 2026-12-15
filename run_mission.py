@@ -57,7 +57,7 @@ def main() -> int:
         reader = None
         if cfg.depth.source == "i2c":
             from auv.bar30 import Bar30, Bar30Reader
-            reader = Bar30Reader(Bar30(bus=cfg.depth.i2c_bus), log=log).start()
+            reader = Bar30Reader(Bar30(bus=cfg.depth.i2c_bus, model=cfg.depth.bar30_model, log=log), log=log).start()
             log(f"Bar30 on I2C bus {cfg.depth.i2c_bus} started")
         vehicle = MavVehicle(cfg.link, cfg.depth.water_density, log=log, depth_mode=cfg.depth.mode,
                              depth_reader=reader)

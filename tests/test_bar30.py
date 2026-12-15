@@ -6,11 +6,16 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from auv.bar30 import Bar30, Bar30Reader, compute_30ba, crc4   # noqa: E402
+from auv.bar30 import Bar30, Bar30Reader, compute_02ba, compute_30ba, crc4   # noqa: E402
 
 # Example from the MS5837-30BA datasheet: 3999.8 mbar, 19.81 C (after second-order correction)
 DATASHEET_C = [0, 34982, 36352, 20328, 22354, 26646, 26146]
 D1, D2 = 4958179, 6815414
+D1_SURFACE = 4510346          # same sensor, ~1013 hPa
+# Example from the MS5837-02BA datasheet: 1100.02 mbar, 20.00 C
+C_02BA = [0, 46372, 43981, 29059, 27842, 31553, 28165]
+D1_02, D2_02 = 6465444, 8077636
+QUIET = dict(log=lambda *_: None)
 
 
 def prom_with_crc(c):
@@ -45,8 +50,31 @@ class TestBar30(unittest.TestCase):
         self.assertAlmostEqual(p, 3999.8, delta=0.1)
         self.assertAlmostEqual(t, 19.81, delta=0.01)
 
+    def test_02ba_datasheet_example(self):
+        p, t = compute_02ba(C_02BA, D1_02, D2_02)
+        self.assertAlmostEqual(p, 1100.02, delta=0.05)
+        self.assertAlmostEqual(t, 20.00, delta=0.01)
+
+    def test_auto_detects_30ba(self):
+        s = Bar30(smbus=FakeBus(prom_with_crc(DATASHEET_C), d1=D1_SURFACE), **QUIET)
+        s.init()
+        self.assertEqual(s.model, "30ba")
+        self.assertAlmostEqual(s.read()[0], 1013.0, delta=0.1)
+
+    def test_auto_detects_02ba(self):
+        # C1 = 46372 here; the real sensor that showed C1 = 40667 is caught the same way
+        s = Bar30(smbus=FakeBus(prom_with_crc(C_02BA), d1=D1_02, d2=D2_02), **QUIET)
+        s.init()
+        self.assertEqual(s.model, "02ba")
+        self.assertAlmostEqual(s.read()[0], 1100.02, delta=0.05)
+
+    def test_auto_refuses_when_neither_is_plausible(self):
+        s = Bar30(smbus=FakeBus(prom_with_crc(DATASHEET_C)), **QUIET)   # 4000 hPa: 40 m deep
+        with self.assertRaises(RuntimeError):
+            s.init()
+
     def test_driver_reads_prom_and_converts(self):
-        s = Bar30(smbus=FakeBus(prom_with_crc(DATASHEET_C)))
+        s = Bar30(smbus=FakeBus(prom_with_crc(DATASHEET_C)), model="30ba")
         s.init()
         p, t = s.read()
         self.assertAlmostEqual(p, 3999.8, delta=0.1)
@@ -55,10 +83,10 @@ class TestBar30(unittest.TestCase):
         prom = prom_with_crc(DATASHEET_C)
         prom[3] ^= 0x0100
         with self.assertRaises(RuntimeError):
-            Bar30(smbus=FakeBus(prom)).init()
+            Bar30(smbus=FakeBus(prom), model="30ba").init()
 
     def test_reader_thread(self):
-        r = Bar30Reader(Bar30(smbus=FakeBus(prom_with_crc(DATASHEET_C))), log=lambda *_: None).start()
+        r = Bar30Reader(Bar30(smbus=FakeBus(prom_with_crc(DATASHEET_C)), model="30ba"), **QUIET).start()
         try:
             end = time.monotonic() + 2
             while r.latest() is None and time.monotonic() < end:
