@@ -1,6 +1,7 @@
 """Load config.toml into typed dataclasses. Unknown keys are an error so typos are caught."""
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field, fields
 
@@ -139,16 +140,63 @@ def _fill(dc_type, data: dict, section: str):
     return obj
 
 
-def load(path: str) -> Config:
+SECTIONS = {"link": LinkCfg, "depth": DepthCfg, "heading": HeadingCfg,
+            "mission": MissionCfg, "safety": SafetyCfg}
+
+
+def local_path(path: str) -> str:
+    """config.local.toml next to config.toml: the web panel saves its values there.
+    It is git-ignored, so `git pull` never conflicts with values set in the panel."""
+    return os.path.join(os.path.dirname(os.path.abspath(path)), "config.local.toml")
+
+
+def read_toml(path: str) -> dict:
     with open(path, "rb") as fh:
-        raw = tomllib.load(fh)
-    cfg = Config()
-    sections = {"link": LinkCfg, "depth": DepthCfg, "heading": HeadingCfg,
-                "mission": MissionCfg, "safety": SafetyCfg}
-    unknown = set(raw) - set(sections)
+        return tomllib.load(fh)
+
+
+def build(raw: dict, overrides: dict | None = None) -> Config:
+    """Config from parsed TOML, with `overrides` ({section: {key: value}}) on top."""
+    merged = {k: dict(v) for k, v in raw.items()}
+    for sec, vals in (overrides or {}).items():
+        merged.setdefault(sec, {}).update(vals)
+    unknown = set(merged) - set(SECTIONS)
     if unknown:
         raise ValueError(f"unknown config sections: {sorted(unknown)}")
-    for name, typ in sections.items():
-        setattr(cfg, name, _fill(typ, raw.get(name, {}), name))
+    cfg = Config()
+    for name, typ in SECTIONS.items():
+        setattr(cfg, name, _fill(typ, merged.get(name, {}), name))
     cfg.validate()
     return cfg
+
+
+def load(path: str, overrides_path: str | None = None) -> Config:
+    """Load config.toml. With overrides_path (and that file present), its values win."""
+    overrides = None
+    if overrides_path and os.path.exists(overrides_path):
+        overrides = read_toml(overrides_path)
+    return build(read_toml(path), overrides)
+
+
+def write_overrides(path: str, overrides: dict) -> None:
+    """Write {section: {key: value}} as a flat TOML file (atomically)."""
+    lines = ["# Written by the web panel (panel.py). Values here override config.toml.",
+             "# Delete this file (or press 'Reset to config.toml' in the panel) to go back.", ""]
+    for sec in SECTIONS:
+        vals = overrides.get(sec) or {}
+        if not vals:
+            continue
+        lines.append(f"[{sec}]")
+        for k, v in vals.items():
+            if isinstance(v, bool):
+                txt = "true" if v else "false"
+            elif isinstance(v, (int, float)):
+                txt = repr(v)
+            else:
+                txt = '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+            lines.append(f"{k} = {txt}")
+        lines.append("")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write("\n".join(lines))
+    os.replace(tmp, path)

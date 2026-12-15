@@ -201,14 +201,21 @@ class QualificationMission:
 
 
 def run_loop(mission: QualificationMission, vehicle, hz: float,
-             clock=time.monotonic, sleep=time.sleep) -> str:
-    """Fixed-rate loop. Always leaves the vehicle disarmed, whatever happens."""
+             clock=time.monotonic, sleep=time.sleep, on_tick=None) -> str:
+    """Fixed-rate loop. Always leaves the vehicle disarmed, whatever happens.
+    on_tick(mission), if given, is called after every step (e.g. to publish status)."""
     period = 1.0 / hz
     try:
         while True:
             t = clock()
             vehicle.poll()
-            if mission.step(clock()) in FINISHED:
+            finished = mission.step(clock()) in FINISHED
+            if on_tick:
+                try:
+                    on_tick(mission)
+                except Exception:  # a status writer must never stop the control loop
+                    pass
+            if finished:
                 break
             sleep(max(0.0, period - (clock() - t)))
     except BaseException as exc:  # includes KeyboardInterrupt

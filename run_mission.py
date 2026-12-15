@@ -8,10 +8,15 @@ Stop at any time: Ctrl-C, `kill <pid>`, or `touch /tmp/auv_kill`
 
     python3 run_mission.py                 # real vehicle, uses config.toml
     python3 run_mission.py --sim           # simulated vehicle, runs instantly
+
+Values saved from the web panel (config.local.toml) override config.toml.
+The web panel (panel.py) starts this script with --no-prompt: pressing RUN
+in the panel is the GO.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import sys
@@ -21,7 +26,7 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from auv.config import load                       # noqa: E402
+from auv.config import load, local_path           # noqa: E402
 from auv.mission import QualificationMission, run_loop  # noqa: E402
 
 
@@ -29,9 +34,29 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=os.path.join(HERE, "config.toml"))
     ap.add_argument("--sim", action="store_true", help="run against the built-in simulator")
+    ap.add_argument("--realtime", action="store_true", help="with --sim: run at wall-clock speed")
+    ap.add_argument("--no-prompt", action="store_true",
+                    help="no Enter / GO prompts: zero depth and start at once (used by the web panel)")
+    ap.add_argument("--status-file", help="write live status as JSON here (used by the web panel)")
     args = ap.parse_args()
 
-    cfg = load(args.config)
+    status = {"phase": "starting", "sim": args.sim}
+
+    def publish(**kw) -> None:
+        if not args.status_file:
+            return
+        status.update(kw, wall=time.time())
+        tmp = args.status_file + ".tmp"
+        try:
+            with open(tmp, "w") as fh:
+                json.dump(status, fh)
+            os.replace(tmp, args.status_file)
+        except OSError:
+            pass
+
+    publish()
+    overrides = local_path(args.config)
+    cfg = load(args.config, overrides)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_dir = os.path.join(HERE, "logs")
     os.makedirs(log_dir, exist_ok=True)
@@ -43,6 +68,8 @@ def main() -> int:
         log_fh.write(line + "\n")
         log_fh.flush()
 
+    if os.path.exists(overrides):
+        log(f"using values from {os.path.basename(overrides)} (set in the web panel) over config.toml")
     if os.path.exists(cfg.safety.kill_file):
         log(f"Kill file {cfg.safety.kill_file} exists. Remove it (rm {cfg.safety.kill_file}) and start again.")
         return 2
@@ -52,6 +79,10 @@ def main() -> int:
         clock = SimClock()
         vehicle = SimVehicle(clock, log=log)
         clock_fn, sleep_fn = clock, clock.sleep
+        if args.realtime:
+            def sleep_fn(sec: float) -> None:
+                clock.sleep(sec)
+                time.sleep(max(sec, 0.001))
     else:
         from auv.vehicle import MavVehicle
         reader = None
@@ -63,14 +94,18 @@ def main() -> int:
                              depth_reader=reader)
         clock_fn, sleep_fn = time.monotonic, time.sleep
 
+    publish(phase="connecting")
     vehicle.connect()
     if vehicle.state.armed:
         log("Vehicle is already armed. Disarm it first."); return 2
 
-    if not args.sim:
+    if not args.sim and not args.no_prompt:
         input("Vehicle floating AT THE SURFACE, Bar30 just under water? Press Enter to zero depth...")
     elif cfg.depth.mode == "autopilot":
         log("sim: ArduSub ALT_HOLD is imitated by the simulator")
+    publish(phase="zeroing depth")
+    if args.no_prompt:
+        log("zeroing depth: keep the vehicle floating at the surface for 3 s")
     vehicle.calibrate_surface(3.0)
     vehicle.poll()
     s = vehicle.state
@@ -82,7 +117,7 @@ def main() -> int:
         f"stop {m.stop_s}s, turn {m.turn_deg} {m.turn_direction}, fwd {m.forward2_s}s, "
         f"timeout {m.mission_timeout_s}s")
 
-    if not args.sim:
+    if not args.sim and not args.no_prompt:
         answer = input("Type GO to arm and start (anything else exits): ").strip()
         if answer != "GO":
             log("Not started. Vehicle was not armed."); return 0
@@ -95,7 +130,30 @@ def main() -> int:
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
 
-    final = run_loop(mission, vehicle, cfg.safety.loop_hz, clock=clock_fn, sleep=sleep_fn)
+    last_pub = [0.0]
+
+    def r(x, n):
+        """Round for JSON; None for missing or NaN (browsers reject NaN in JSON)."""
+        return None if x is None or x != x else round(x, n)
+
+    def on_tick(ms: QualificationMission) -> None:
+        now = time.monotonic()
+        if now - last_pub[0] < 0.2 and ms.state not in ("DONE", "ABORT"):
+            return
+        last_pub[0] = now
+        st = vehicle.state
+        t = clock_fn()
+        publish(phase="running", state=ms.state, reason=ms.reason,
+                t=round(t - ms.t0, 1) if ms.t0 is not None else 0.0,
+                in_state=round(t - ms.state_t, 1),
+                depth=r(st.depth, 3), depth_sp=r(ms.depth.setpoint, 3),
+                heading=r(st.heading, 1),
+                heading_sp=r(ms.heading.setpoint, 1) if ms.base_heading is not None else None,
+                roll=r(st.roll, 1), pitch=r(st.pitch, 1),
+                armed=bool(st.armed), mode=st.mode, fwd=ms.fwd)
+
+    final = run_loop(mission, vehicle, cfg.safety.loop_hz, clock=clock_fn, sleep=sleep_fn, on_tick=on_tick)
+    publish(phase="finished", state=final, reason=mission.reason, armed=bool(vehicle.state.armed))
     log(f"finished: {final} {mission.reason}".rstrip())
     log(f"telemetry: {csv_path}")
     if args.sim:

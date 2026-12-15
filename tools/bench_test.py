@@ -25,7 +25,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 sys.path.insert(0, ROOT)
 
 from auv.bench import DepthTest, HeadingTest     # noqa: E402
-from auv.config import load                      # noqa: E402
+from auv.config import load, local_path          # noqa: E402
 from auv.mission import run_loop                 # noqa: E402
 
 
@@ -42,7 +42,7 @@ def main() -> int:
     ap.add_argument("--sim", action="store_true", help="run against the built-in simulator")
     a = ap.parse_args()
 
-    cfg = load(a.config)
+    cfg = load(a.config, local_path(a.config))   # values set in the web panel apply here too
     if a.countdown is not None:
         cfg.mission.start_delay_s = a.countdown
     if not 0.0 <= a.power <= 0.5:

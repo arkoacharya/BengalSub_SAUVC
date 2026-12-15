@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BengalSub panel</title>
+<style>
+  :root {
+    --bg: #0f1419; --card: #182029; --line: #2a3542; --text: #e6edf3; --dim: #8b98a5;
+    --go: #2ea043; --go-hi: #3fb950; --kill: #da3633; --kill-hi: #f85149; --warn: #d29922; --acc: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+           padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0 8px 0 0; }
+  .chip { font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+  .chip.ok { color: var(--go-hi); border-color: #23863655; }
+  .chip.bad { color: var(--kill-hi); border-color: #da363388; }
+  .chip.warn { color: var(--warn); border-color: #d2992288; }
+  main { max-width: 1100px; margin: 0 auto; padding: 14px; display: grid; gap: 14px;
+         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; }
+  .span2 { grid-column: 1 / -1; }
+  #banner { display: none; background: var(--kill); color: #fff; padding: 8px 16px; font-weight: 600; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: #21262d; color: var(--text);
+           padding: 8px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--dim); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #run { background: var(--go); border-color: var(--go); font-size: 20px; font-weight: 700; padding: 18px; }
+  #run.confirm { background: var(--warn); border-color: var(--warn); color: #111; }
+  #kill { background: var(--kill); border-color: var(--kill); font-size: 26px; font-weight: 800; padding: 22px;
+          grid-column: 1 / -1; letter-spacing: .08em; }
+  #kill:hover { background: var(--kill-hi); }
+  #simrun { font-size: 15px; }
+  .note { color: var(--dim); font-size: 13px; margin: 10px 0 0; }
+  .state { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #phase { font-size: 28px; font-weight: 700; }
+  #armed { font-weight: 700; padding: 2px 10px; border-radius: 6px; font-size: 14px; }
+  #armed.on { background: var(--kill); color: #fff; } #armed.off { background: #30363d; color: var(--dim); }
+  #reason { color: var(--kill-hi); font-weight: 600; }
+  .steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0; }
+  .steps span { font-size: 11px; padding: 3px 7px; border-radius: 4px; background: #21262d; color: var(--dim); }
+  .steps span.done { color: var(--go-hi); }
+  .steps span.now { background: var(--acc); color: #0d1117; font-weight: 700; }
+  .steps span.abort { background: var(--kill); color: #fff; font-weight: 700; }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .num { background: #11171d; border-radius: 8px; padding: 8px 10px; }
+  .num b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .num small { color: var(--dim); font-size: 12px; }
+  fieldset { border: 0; margin: 0; padding: 0; }
+  details { border-top: 1px solid var(--line); padding: 8px 0; }
+  details:first-of-type { border-top: 0; }
+  summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; margin-top: 8px; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--dim); }
+  label .row { display: flex; gap: 6px; align-items: center; }
+  input, select { font: inherit; width: 100%; background: #0d1117; color: var(--text); border: 1px solid var(--line);
+                  border-radius: 6px; padding: 7px 8px; }
+  input.changed, select.changed { border-color: var(--warn); }
+  label .unit { color: var(--dim); font-size: 12px; white-space: nowrap; min-width: 44px; }
+  label .base { font-size: 11px; color: var(--warn); }
+  .formbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  #formmsg { font-size: 13px; }
+  #formmsg.err { color: var(--kill-hi); } #formmsg.ok { color: var(--go-hi); }
+  pre#log { margin: 0; height: 300px; overflow: auto; background: #0b0f14; border-radius: 8px; padding: 10px;
+            font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #logs a { color: var(--acc); font-size: 13px; margin-right: 12px; display: inline-block; }
+</style>
+</head>
+<body>
+<div id="banner">Panel unreachable. KILL will not work: use the mechanical kill switch.</div>
+<header>
+  <h1>BengalSub</h1>
+  <span class="chip" id="c-conn">connecting…</span>
+  <span class="chip" id="c-px">Pixhawk</span>
+  <span class="chip" id="c-bar">Bar30</span>
+  <span class="chip warn" id="c-kf" hidden>kill file present (cleared at next RUN)</span>
+</header>
+<main>
+  <section class="card">
+    <h2>Run</h2>
+    <div class="controls">
+      <button id="run">RUN</button>
+      <button id="simrun" title="Runs the same mission against the simulator, in real time. Nothing arms.">SIM RUN<br><small>simulator, nothing arms</small></button>
+      <button id="kill">KILL</button>
+    </div>
+    <p class="note">RUN saves the values below, zeroes the depth straight away (vehicle floating at the surface,
+      Bar30 just under water), counts down, then arms. KILL (or Esc) works only while this page reaches the Pi.
+      In the water, use the mechanical kill switch.</p>
+  </section>
+
+  <section class="card">
+    <h2>Status</h2>
+    <div class="state"><span id="phase">idle</span><span id="armed" class="off">DISARMED</span>
+      <span id="sim" class="chip" hidden>SIM</span></div>
+    <div id="reason"></div>
+    <div class="steps" id="steps"></div>
+    <div class="nums">
+      <div class="num"><small>time</small><b id="n-t">–</b></div>
+      <div class="num"><small>depth / target (m)</small><b id="n-d">–</b></div>
+      <div class="num"><small>heading / set (deg)</small><b id="n-h">–</b></div>
+      <div class="num"><small>in state (s)</small><b id="n-s">–</b></div>
+      <div class="num"><small>roll / pitch</small><b id="n-rp">–</b></div>
+      <div class="num"><small>mode · fwd</small><b id="n-m">–</b></div>
+    </div>
+  </section>
+
+  <section class="card span2">
+    <h2>Mission values</h2>
+    <form id="form" autocomplete="off"><fieldset id="fs"></fieldset>
+      <div class="formbar">
+        <button type="submit" id="save">Save</button>
+        <button type="button" id="reset" title="Delete config.local.toml: back to the values in config.toml">Reset to config.toml</button>
+        <span id="formmsg"></span>
+      </div>
+    </form>
+    <p class="note">Saved values go to config.local.toml on the Pi and override config.toml (also for
+      run_mission.py and bench_test.py in a terminal). Orange = differs from config.toml.</p>
+  </section>
+
+  <section class="card span2">
+    <h2>Output</h2>
+    <pre id="log"></pre>
+    <p class="note" id="logs"></p>
+  </section>
+</main>
+<script>
+const STEPS = ["COUNTDOWN", "ARM", "DESCEND", "FORWARD1", "STOP1", "TURN", "FORWARD2", "STOP2", "DONE"];
+const $ = (id) => document.getElementById(id);
+let running = false, dirty = false, armTimer = null, lastLogLen = -1, lastLogEnd = "";
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({ error: "bad reply" }));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function fmt(v, n) { return v === null || v === undefined ? "–" : Number(v).toFixed(n); }
+
+function renderParams(p) {
+  const fs = $("fs");
+  fs.innerHTML = "";
+  p.groups.forEach((g, i) => {
+    const d = document.createElement("details");
+    if (i === 0) d.open = true;
+    d.innerHTML = `<summary>${g.name}</summary>`;
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    for (const q of g.params) {
+      const lab = document.createElement("label");
+      let input;
+      if (q.choices) {
+        input = document.createElement("select");
+        for (const c of q.choices) input.add(new Option(c, c));
+      } else {
+        input = document.createElement("input");
+        input.type = "number"; input.step = "any"; input.inputMode = "decimal";
+      }
+      input.name = q.id; input.value = q.value; input.dataset.base = q.base;
+      const mark = () => {
+        const changed = String(input.value) !== String(q.base) && Number(input.value) !== Number(q.base);
+        input.classList.toggle("changed", changed);
+        lab.querySelector(".base").textContent = changed ? `config.toml: ${q.base}` : "";
+      };
+      input.addEventListener("input", () => { dirty = true; mark(); $("formmsg").textContent = "unsaved changes"; $("formmsg").className = ""; });
+      lab.innerHTML = `<span>${q.label}</span><span class="row"></span><span class="base"></span>`;
+      lab.querySelector(".row").append(input);
+      const u = document.createElement("span"); u.className = "unit"; u.textContent = q.unit;
+      lab.querySelector(".row").append(u);
+      grid.append(lab);
+      mark();
+    }
+    d.append(grid);
+    fs.append(d);
+  });
+  if (p.error) msg(p.error, true);
+}
+
+function values() {
+  const out = {};
+  for (const el of $("form").elements) if (el.name) out[el.name] = el.value;
+  return out;
+}
+
+function msg(t, err) { $("formmsg").textContent = t; $("formmsg").className = err ? "err" : "ok"; }
+
+async function loadParams() {
+  try { renderParams(await api("/api/params")); dirty = false; }
+  catch (e) { msg(e.message, true); }
+}
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try { renderParams((await api("/api/params", { values: values() })).params); dirty = false; msg("saved"); }
+  catch (err) { msg(err.message, true); }
+});
+$("reset").onclick = async () => {
+  try { renderParams((await api("/api/params/reset", {})).params); dirty = false; msg("back to config.toml"); }
+  catch (err) { msg(err.message, true); }
+};
+
+async function start(sim) {
+  try {
+    await api("/api/run", { sim, values: values() });
+    dirty = false; msg(sim ? "sim run started" : "run started");
+    lastLogLen = -1;
+  } catch (err) { msg(err.message, true); }
+  poll();
+}
+$("run").onclick = () => {
+  if (running) return;
+  const b = $("run");
+  if (!b.classList.contains("confirm")) {
+    b.classList.add("confirm"); b.textContent = "CONFIRM: vehicle at surface?";
+    armTimer = setTimeout(() => { b.classList.remove("confirm"); b.textContent = "RUN"; }, 4000);
+    return;
+  }
+  clearTimeout(armTimer); b.classList.remove("confirm"); b.textContent = "RUN";
+  start(false);
+};
+$("simrun").onclick = () => start(true);
+
+async function kill() {
+  try { await api("/api/kill", {}); } catch (err) { alertBanner(true); }
+  poll();
+}
+$("kill").onclick = kill;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") kill(); });
+
+function alertBanner(on) { $("banner").style.display = on ? "block" : "none"; }
+
+function chip(id, text, ok) {
+  const c = $(id); c.textContent = text;
+  c.className = "chip " + (ok === true ? "ok" : ok === false ? "bad" : "");
+}
+
+function renderState(s) {
+  const r = s.run, st = r.status || {}, hw = s.hardware;
+  running = r.running;
+  chip("c-conn", "panel connected", true);
+  chip("c-px", `Pixhawk ${hw.pixhawk}${hw.pixhawk_ok === false ? " missing" : ""}`, hw.pixhawk_ok);
+  if (hw.bar30) chip("c-bar", `Bar30 ${hw.bar30}${hw.bar30_ok ? "" : " missing"}`, hw.bar30_ok);
+  else $("c-bar").hidden = true;
+  $("c-kf").hidden = !hw.kill_file_present;
+
+  $("run").disabled = running; $("simrun").disabled = running;
+  $("save").disabled = running; $("reset").disabled = running; $("fs").disabled = running;
+
+  let phase = "idle";
+  if (running) phase = st.phase === "running" ? st.state : (st.phase || "starting");
+  else if (r.started) phase = st.state || (r.exit_code === 0 ? "DONE" : "stopped");
+  $("phase").textContent = phase;
+  $("sim").hidden = !(r.started && r.sim);
+  const armed = !!st.armed && running;
+  $("armed").textContent = armed ? "ARMED" : "DISARMED";
+  $("armed").className = armed ? "on" : "off";
+  let reason = st.reason || "";
+  if (!running && r.started && !st.state && r.exit_code) reason = `run exited (code ${r.exit_code}) before the mission started: see output`;
+  $("reason").textContent = reason;
+
+  const idx = STEPS.indexOf(st.state);
+  $("steps").innerHTML = STEPS.map((n, i) => {
+    let c = "";
+    if (st.state === "ABORT") c = "";
+    else if (i < idx) c = "done"; else if (i === idx) c = "now";
+    return `<span class="${c}">${n}</span>`;
+  }).join("") + (st.state === "ABORT" ? `<span class="abort">ABORT</span>` : "");
+
+  $("n-t").textContent = st.t === undefined ? "–" : fmt(st.t, 1);
+  $("n-d").textContent = `${fmt(st.depth, 2)} / ${fmt(st.depth_sp, 2)}`;
+  $("n-h").textContent = `${fmt(st.heading, 0)} / ${fmt(st.heading_sp, 0)}`;
+  $("n-s").textContent = fmt(st.in_state, 1);
+  $("n-rp").textContent = `${fmt(st.roll, 0)} / ${fmt(st.pitch, 0)}`;
+  $("n-m").textContent = st.mode ? `${st.mode} · ${fmt(st.fwd, 2)}` : "–";
+
+  const log = $("log"), end = r.log.length ? r.log[r.log.length - 1] : "";
+  if (r.log.length !== lastLogLen || end !== lastLogEnd) {
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.textContent = r.log.join("\n");
+    if (atBottom || lastLogLen === -1) log.scrollTop = log.scrollHeight;
+    lastLogLen = r.log.length; lastLogEnd = end;
+  }
+  $("logs").innerHTML = s.logs.length ? "Recent logs: " + s.logs.map(f => `<a href="/logs/${f}">${f}</a>`).join("") : "";
+}
+
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2500);
+    const r = await fetch("/api/state", { signal: ctl.signal }); clearTimeout(t);
+    renderState(await r.json()); alertBanner(false);
+  } catch (e) {
+    alertBanner(true); chip("c-conn", "panel unreachable", false);
+  } finally { polling = false; }
+}
+loadParams();
+poll();
+setInterval(poll, 500);
+</script>
+</body>
+</html>
