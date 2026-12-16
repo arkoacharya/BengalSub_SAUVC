@@ -22,13 +22,13 @@ from __future__ import annotations
 import argparse
 import collections
 import getpass
-import io
 import json
 import os
 import re
 import shutil
 import signal
 import socket
+import tempfile
 import subprocess
 import sys
 import threading
@@ -36,6 +36,7 @@ import time
 import zipfile
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
@@ -419,13 +420,46 @@ def recent_logs(n: int = 30) -> list:
     return out[:n]
 
 
-def zip_run(name: str) -> bytes:
-    buf = io.BytesIO()
+_LOGS = {"t": 0.0, "running": None, "list": []}
+
+
+def cached_logs() -> list:
+    """recent_logs() at most every 3 s (or when a run starts/ends): the page polls twice a second."""
+    now, running = time.time(), RUNNER.running()
+    if now - _LOGS["t"] > 3 or running != _LOGS["running"]:
+        _LOGS.update(t=now, running=running, list=recent_logs())
+    return _LOGS["list"]
+
+
+def zip_run(name: str):
+    """Zip a run folder into a temporary file (not memory: a tlog can be large).
+    The tlog is stored, not compressed, so the Pi spends no time on it while a run may be going."""
+    tmp = tempfile.TemporaryFile()
     folder = os.path.join(LOG_DIR, name)
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(tmp, "w") as z:
         for f in sorted(os.listdir(folder)):
-            z.write(os.path.join(folder, f), f"{name}/{f}")
-    return buf.getvalue()
+            kind = zipfile.ZIP_STORED if f.endswith(".tlog") else zipfile.ZIP_DEFLATED
+            z.write(os.path.join(folder, f), f"{name}/{f}", compress_type=kind, compresslevel=1)
+    size = tmp.tell()
+    tmp.seek(0)
+    return tmp, size
+
+
+def wifi() -> dict | None:
+    """Wi-Fi link quality from /proc/net/wireless (None on Ethernet / no Wi-Fi)."""
+    try:
+        with open("/proc/net/wireless") as fh:
+            lines = fh.read().splitlines()[2:]
+    except OSError:
+        return None
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 4:
+            try:
+                return {"iface": parts[0].rstrip(":"), "dbm": float(parts[3].rstrip("."))}
+            except ValueError:
+                return None
+    return None
 
 
 # ----------------------------------------------------------------- MAVLink TCP forwarding
@@ -560,6 +594,16 @@ def save_state(**kw) -> None:
 # ----------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "AUVPanel/1"
+    # Keep-alive: the page polls twice a second; reusing one TCP connection instead of
+    # opening a new one each time rides out Wi-Fi hiccups much better.
+    protocol_version = "HTTP/1.1"
+    timeout = 30            # an idle keep-alive connection is closed after this
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except (ConnectionError, TimeoutError, OSError):
+            self.close_connection = True     # client went away: never a traceback, never a crash
 
     def log_message(self, fmt, *args):  # keep the console for run output
         pass
@@ -589,7 +633,12 @@ class Handler(BaseHTTPRequestHandler):
             with open(HTML, "rb") as fh:
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
         if path == "/api/state":
-            return self._json({"run": RUNNER.view(), "hardware": hardware(), "logs": recent_logs(),
+            run = RUNNER.view()
+            key = f"{len(run['log'])}|{hash(run['log'][-1]) if run['log'] else 0}|{RUNNER.started}"
+            if parse_qs(urlsplit(self.path).query).get("k", [""])[0] == key:
+                run["log"] = None            # the page already has this console text
+            run["log_key"] = key
+            return self._json({"run": run, "hardware": hardware(), "logs": cached_logs(), "wifi": wifi(),
                                "forwarding": FORWARDER.view(), "addresses": cached_addresses(),
                                "host": {"hostname": socket.gethostname(), "user": getpass.getuser()}, "now": time.time()})
         if path == "/api/params":
@@ -599,8 +648,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": f"config.toml: {exc}"}, 500)
         m = re.fullmatch(r"/logs/([\w\-]+)\.zip", path)
         if m and RUN_DIR.fullmatch(m.group(1)) and os.path.isdir(os.path.join(LOG_DIR, m.group(1))):
-            return self._send(200, zip_run(m.group(1)), "application/zip",
-                              {"Content-Disposition": f'attachment; filename="bengalsub_{m.group(1)}.zip"'})
+            fh, size = zip_run(m.group(1))
+            with fh:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Disposition", f'attachment; filename="bengalsub_{m.group(1)}.zip"')
+                self.end_headers()
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return
         self._send(404, b"not found", "text/plain")
 
     def do_POST(self):

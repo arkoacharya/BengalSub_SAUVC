@@ -8,7 +8,7 @@
 <style>
 /* BengalSub mission control. System fonts only: the pool has no internet. */
 :root {
-  --abyss: #030a12; --panel: rgba(9, 28, 44, .72);
+  --abyss: #030a12; --panel: rgba(9, 28, 44, .86);
   --line: rgba(84, 214, 255, .16); --line-hi: rgba(84, 214, 255, .42);
   --ink: #d9f3ff; --dim: #6f93ab; --faint: #3c5a70;
   --sonar: #3ee6ff; --sonar-dim: rgba(62, 230, 255, .14);
@@ -72,7 +72,7 @@ header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding
 @media (max-width: 1250px) { .grid { grid-template-columns: 330px minmax(0, 1fr); } .side { grid-column: 1 / -1; } }
 @media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 .card { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
-  padding: 16px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  padding: 16px;
   box-shadow: 0 20px 50px -30px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.03); }
 .card::before, .card::after { content: ""; position: absolute; width: 14px; height: 14px; border: 2px solid var(--sonar); opacity: .55; pointer-events: none; }
 .card::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: var(--r); }
@@ -243,6 +243,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   </div>
   <div class="links">
     <span class="link" id="l-panel"><span class="dot"></span><span>PANEL</span></span>
+    <span class="link" id="l-wifi"><span class="dot"></span><span>WIFI</span></span>
     <span class="link" id="l-px"><span class="dot"></span><span>PIXHAWK</span></span>
     <span class="link" id="l-bar"><span class="dot"></span><span>BAR30</span></span>
     <span class="link" id="l-fw"><span class="dot"></span><span>TCP 5760</span></span>
@@ -584,6 +585,8 @@ function render(s) {
   running = r.running;
   $("banner").style.display = "none";
   link("l-panel", "PANEL", true);
+  if (s.wifi) link("l-wifi", `WIFI ${Math.round(s.wifi.dbm)} dBm`, s.wifi.dbm > -67 ? true : s.wifi.dbm > -75 ? "warn" : false);
+  else $("l-wifi").hidden = true;
   link("l-px", "PIXHAWK " + hw.pixhawk.replace("/dev/", ""), hw.pixhawk_ok);
   if (hw.bar30) link("l-bar", "BAR30 " + hw.bar30.replace("/dev/", ""), hw.bar30_ok); else $("l-bar").hidden = true;
   link("l-fw", fw.running ? "TCP 5760 ON" : fw.paused && fw.enabled ? "TCP PAUSED" : "TCP OFF",
@@ -669,15 +672,21 @@ function render(s) {
   $("logdir").textContent = st.log_dir ? "logs/" + st.log_dir : "";
 }
 
-let busy = false;
+let busy = false, misses = 0, logKey = "", logLines = [];
 async function poll() {
   if (busy) return; busy = true;
   try {
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 2500);
-    const r = await fetch("/api/state", { signal: ctl.signal }); clearTimeout(t);
-    render(await r.json());
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+    const r = await fetch("/api/state?k=" + encodeURIComponent(logKey), { signal: ctl.signal, cache: "no-store" });
+    const s = await r.json(); clearTimeout(t);
+    if (s.run.log === null) s.run.log = logLines; else { logLines = s.run.log; logKey = s.run.log_key; }
+    misses = 0;
+    render(s);
   } catch (e) {
-    $("banner").style.display = "block"; link("l-panel", "PANEL LOST", false);
+    // One slow or lost reply on Wi-Fi is normal: only call the link lost after ~3 s of misses.
+    misses += 1;
+    if (misses >= 3) { $("banner").style.display = "block"; link("l-panel", "PANEL LOST", false); }
+    else link("l-panel", "PANEL …", "warn");
   } finally { busy = false; }
 }
 drawGauge(); drawThrusters();

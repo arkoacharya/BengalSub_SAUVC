@@ -11,7 +11,7 @@ ME="$(id -un)"
 
 echo "== packages"
 sudo apt-get update -qq
-sudo apt-get install -y -qq git tmux python3-venv python3-pip i2c-tools socat
+sudo apt-get install -y -qq git tmux python3-venv python3-pip i2c-tools socat iw
 
 echo "== serial (dialout) and I2C access for $ME"
 NEED_RELOGIN=0
@@ -24,6 +24,29 @@ done
 echo "== ModemManager (grabs /dev/ttyACM* and garbles MAVLink)"
 if systemctl list-unit-files 2>/dev/null | grep -q '^ModemManager'; then
   sudo systemctl disable --now ModemManager || true
+fi
+
+echo "== Wi-Fi power saving off (it makes the Pi's Wi-Fi doze and the panel drop out)"
+WIFI="$(iw dev 2>/dev/null | awk '/Interface/ {print $2; exit}')"
+if [ -n "$WIFI" ]; then
+  sudo tee /etc/systemd/system/wifi-powersave-off.service >/dev/null <<UNIT
+[Unit]
+Description=Turn off Wi-Fi power saving on $WIFI (BengalSub panel)
+After=network.target sys-subsystem-net-devices-$WIFI.device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/iw dev $WIFI set power_save off
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now wifi-powersave-off.service || true
+  iw dev "$WIFI" get power_save || true
+else
+  echo "no Wi-Fi interface found, skipped"
 fi
 
 echo "== Python .venv"
