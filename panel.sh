@@ -86,6 +86,7 @@ case "${1:-}" in
       exec tmux attach -t "$SESSION"
     fi ;;
   stop) stop ;;
+  env) ensure_env ;;             # used by joystick.sh: make/update the .venv only
   restart) stop; start ;;
   autostart)
     line="@reboot $DIR/panel.sh start >/tmp/auv_panel_boot.log 2>&1"
