@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import argparse
 import collections
+import getpass
 import io
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -588,7 +590,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
         if path == "/api/state":
             return self._json({"run": RUNNER.view(), "hardware": hardware(), "logs": recent_logs(),
-                               "forwarding": FORWARDER.view(), "addresses": cached_addresses(), "now": time.time()})
+                               "forwarding": FORWARDER.view(), "addresses": cached_addresses(),
+                               "host": {"hostname": socket.gethostname(), "user": getpass.getuser()}, "now": time.time()})
         if path == "/api/params":
             try:
                 return self._json(params_view())

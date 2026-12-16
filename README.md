@@ -278,6 +278,8 @@ address, and shows the panel's console with the run output. Open
   (`tools/disarm.py`). Works only while the network reaches the Pi: **in the
   water, the mechanical kill switch is the kill.**
 * Live state, heading compass, depth gauge, thruster PWM and the console.
+* The header shows the Pi's hostname and IP with a ready `ssh user@ip` command
+  (click to copy), so you never need `.local` name resolution.
 * **MAVLink over TCP** switch: runs `socat TCP-LISTEN:5760,reuseaddr,fork
   FILE:/dev/ttyACM0,raw,echo=0` for QGC on the laptop (QGC > Comm Links > TCP,
   the Pi's address, port 5760). Only one program can use the Pixhawk's USB

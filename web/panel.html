@@ -58,6 +58,10 @@ header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding
 .link.ok { color: var(--ink); } .link.ok .dot { background: var(--kelp); box-shadow: 0 0 8px var(--kelp); }
 .link.bad { color: var(--coral-hi); border-color: rgba(255,77,94,.4); } .link.bad .dot { background: var(--coral); box-shadow: 0 0 8px var(--coral); }
 .link.warn { color: var(--amber); border-color: rgba(255,181,71,.4); } .link.warn .dot { background: var(--amber); }
+.hostbox { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-radius: 10px; }
+.hostbox .mono { font-size: 12.5px; color: #fff; }
+.hostbox .cp { font: 700 10px var(--mono); letter-spacing: .1em; color: #001018; background: var(--sonar); padding: 4px 6px; border-radius: 5px; }
+.hostbox .alt { color: var(--dim); font-size: 11px; }
 #clock { font: 600 13px var(--mono); color: var(--dim); letter-spacing: .08em; }
 
 #banner { display: none; position: sticky; top: 0; z-index: 20; margin: 0 -18px; padding: 10px 18px;
@@ -244,6 +248,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
     <span class="link" id="l-fw"><span class="dot"></span><span>TCP 5760</span></span>
     <span class="link warn" id="l-kf" hidden><span class="dot"></span><span>KILL FILE</span></span>
   </div>
+  <button type="button" class="hostbox" id="hostbox" title="Click to copy the ssh command">
+    <span class="label">host</span><span class="mono" id="sshcmd">…</span><span class="cp" id="cp">COPY</span></button>
   <span id="clock" class="mono">--:--:--</span>
 </header>
 
@@ -531,6 +537,15 @@ function syncSliders(skip) {
     + (desc >= 0.99 && cap >= 0.99 ? `<br><span style="color:var(--amber)">full vertical thrust while descending</span>` : "");
 }
 $("keep").onclick = () => $("form").requestSubmit();
+$("hostbox").onclick = async () => {
+  const cmd = $("hostbox").dataset.cmd || "";
+  try { await navigator.clipboard.writeText(cmd); }
+  catch (e) {   // plain http: no clipboard API, fall back to a hidden textarea
+    const t = document.createElement("textarea"); t.value = cmd; document.body.append(t); t.select();
+    try { document.execCommand("copy"); } catch (_) {} t.remove();
+  }
+  $("cp").textContent = "COPIED"; setTimeout(() => $("cp").textContent = "COPY", 1500);
+};
 
 /* auto-download: runs saved on the Pi come to this computer when the link is back */
 const seen = new Set(JSON.parse(localStorage.getItem("bs_seen") || "[]"));
@@ -619,6 +634,11 @@ function render(s) {
   $("r-x").textContent = st.temp !== undefined ? `${fmt(st.temp, 1)}° ${(st.model || "").toUpperCase()}` : "–";
   drawThrusters(st.pwm);
 
+  if (s.host) {
+    const ips = s.addresses || [], cmd = `ssh ${s.host.user}@${ips[0] || s.host.hostname}`;
+    $("sshcmd").innerHTML = esc(cmd) + ` <span class="alt">· ${esc(s.host.hostname)}${ips.length > 1 ? " · " + ips.slice(1).map(esc).join(" · ") : ""}</span>`;
+    $("hostbox").dataset.cmd = cmd;
+  }
   if (document.activeElement !== $("fw")) $("fw").checked = fw.enabled;
   const ip = (s.addresses && s.addresses[0]) || "&lt;pi-address&gt;";
   $("fwinfo").innerHTML = (fw.running ? `● forwarding <code>${esc(fw.device)}</code><br>QGC › Application Settings › Comm Links › TCP<br>host <code>${ip}</code> port <code>${fw.port}</code>`
