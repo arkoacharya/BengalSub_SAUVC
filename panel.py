@@ -44,6 +44,7 @@ CONFIG = os.path.join(ROOT, "config.toml")
 LOCAL = local_path(CONFIG)
 LOG_DIR = os.path.join(ROOT, "logs")
 STATUS_FILE = "/tmp/auv_panel_status.json"
+LIVE_FILE = "/tmp/auv_panel_live.json"             # thrust sliders -> running mission
 STATE_FILE = os.path.join(ROOT, "panel_state.json")      # panel switches that survive a restart (git-ignored)
 RUN_DIR = re.compile(r"\d{8}_\d{6}_[a-z_]+(_\d+)?")
 HTML = os.path.join(ROOT, "web", "panel.html")
@@ -222,8 +223,12 @@ class Runner:
                        "--duration", "60", "--status-file", STATUS_FILE]
                 sim = True                      # nothing to disarm
             else:
+                try:
+                    os.remove(LIVE_FILE)       # a new run starts from the saved values
+                except FileNotFoundError:
+                    pass
                 cmd = [sys.executable, "-u", os.path.join(ROOT, "run_mission.py"), "--no-prompt",
-                       "--status-file", STATUS_FILE]
+                       "--status-file", STATUS_FILE, "--live-file", LIVE_FILE]
                 if sim:
                     cmd += ["--sim", "--realtime"]
             self.lines.clear()
@@ -602,6 +607,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json({"error": "bad JSON"}, 400)
         try:
+            if path == "/api/live":
+                if not (RUNNER.running() and RUNNER.kind == "mission"):
+                    raise RuntimeError("live tuning works during a run; otherwise just save the values")
+                from auv import live
+                return self._json({"ok": True, "live": live.write(LIVE_FILE, body.get("values") or {})})
             if path == "/api/forwarding":
                 FORWARDER.set(bool(body.get("on")))
                 return self._json({"ok": True, "forwarding": FORWARDER.view()})

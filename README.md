@@ -246,6 +246,12 @@ address, and shows the panel's console with the run output. Open
   so the heading gains may need retuning (`bench_test.py heading --mode MANUAL`).
   The tilt abort is measured from the attitude just before arming, so a natural
   roll does not trigger it.
+* **Thrust card**: sliders (and GENTLE / NORMAL / MAX presets) for forward
+  power, hover bias, extra push down, max vertical and max yaw, with a summary
+  of what they add up to. Before a run they just edit the values. **During a
+  run they are live**: the mission picks up a change within a quarter second
+  and logs it (`live tune: ...` in run.log). Afterwards the changed values are
+  still in the form (amber); KEEP THESE saves them.
 * **Descent thrust** (Depth PID group): *Hover bias* is a constant push down
   (cancels buoyancy), *Extra push down until depth reached* is added on top
   until the vehicle first reaches the target, *Max vertical thrust* caps the

@@ -169,6 +169,20 @@ button small { display: block; font: 500 10.5px var(--mono); color: var(--dim); 
 .fw-info code { color: var(--sonar); background: rgba(62,230,255,.08); padding: 1px 6px; border-radius: 4px; }
 .fw-info .err { color: var(--amber); }
 
+.sl { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 4px 10px; align-items: center; margin-bottom: 12px; }
+.sl .nm { font-size: 12.5px; color: var(--ink); } .sl .nm small { color: var(--faint); font: 10.5px var(--mono); margin-left: 6px; }
+.sl input[type=number] { padding: 5px 6px; font-size: 13px; text-align: right; }
+.sl input[type=range] { grid-column: 1 / -1; padding: 0; height: 26px; background: none; border: 0; box-shadow: none; -webkit-appearance: none; appearance: none; }
+.sl input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 99px; background: linear-gradient(90deg, var(--c, var(--sonar)) 0 var(--p, 50%), rgba(111,147,171,.2) var(--p, 50%)); }
+.sl input[type=range]::-moz-range-track { height: 8px; border-radius: 99px; background: linear-gradient(90deg, var(--c, var(--sonar)) 0 var(--p, 50%), rgba(111,147,171,.2) var(--p, 50%)); }
+.sl input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -6px; border-radius: 50%; background: #fff; border: 3px solid var(--c, var(--sonar)); box-shadow: 0 0 12px var(--c, var(--sonar)); }
+.sl input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid var(--c, var(--sonar)); }
+.sl.changed input[type=number] { border-color: var(--amber); }
+.presets { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.presets button { padding: 6px 10px; font: 700 10.5px var(--mono); letter-spacing: .08em; border-radius: 999px; }
+.thrust-sum { font: 11.5px var(--mono); color: var(--dim); line-height: 1.6; border-top: 1px solid var(--line); padding-top: 10px; }
+.thrust-sum b { color: var(--ink); }
+#livetag { display: none; } #livetag.on { display: inline-block; color: #001018; background: var(--sonar); border-color: var(--sonar); animation: pulse 1.2s infinite; }
 .logs { display: grid; gap: 8px; max-height: 430px; overflow: auto; padding-right: 2px; }
 .log { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 10px; background: rgba(3,10,18,.55); border: 1px solid var(--line); }
 .log .pill { font: 800 9.5px var(--mono); letter-spacing: .1em; padding: 4px 6px; border-radius: 5px; min-width: 50px; text-align: center; }
@@ -296,6 +310,13 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   </section>
 
   <div class="stack side">
+    <section class="card" id="thrustcard">
+      <div class="card-h"><span class="label">Thrust</span><span class="tag" id="livetag">LIVE</span></div>
+      <div class="presets"><button type="button" data-p="gentle">GENTLE</button><button type="button" data-p="normal">NORMAL</button><button type="button" data-p="max">MAX</button></div>
+      <div id="sliders"></div>
+      <div class="thrust-sum" id="tsum"></div>
+      <div class="formbar" style="margin-top:10px"><button type="button" id="keep"><span class="btn-title">KEEP THESE</span><small>save as the new values</small></button></div>
+    </section>
     <section class="card">
       <div class="card-h"><span class="label">MAVLink over TCP</span></div>
       <label class="switch"><input type="checkbox" id="fw"><span class="knob"></span>
@@ -399,7 +420,7 @@ function renderParams(p) {
     }
     fs.append(pane);
   });
-  renderTabs(); readLimits();
+  renderTabs(); readLimits(); syncSliders();
   $("loc").textContent = p.has_local ? "panel values active" : "config.toml values";
   if (p.error) msg(p.error, true);
 }
@@ -455,6 +476,62 @@ $("kill").onclick = kill; $("kill2").onclick = kill;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") kill(); });
 $("fw").onchange = async (e) => { try { await api("/api/forwarding", { on: e.target.checked }); } catch (err) { msg(err.message, true); } poll(); };
 
+/* ---------- thrust sliders: edit before a run, tune live during it ---------- */
+const SLIDERS = [
+  { k: "forward_power", f: "mission.forward_power", label: "Forward power", min: 0, max: 1, c: "var(--kelp)" },
+  { k: "hover_bias", f: "depth.hover_bias", label: "Hover bias", sub: "constant down", min: -0.5, max: 1, c: "var(--sonar)" },
+  { k: "descent_push", f: "depth.descent_push", label: "Extra push down", sub: "until at depth", min: 0, max: 1, c: "var(--sonar)" },
+  { k: "depth_max_out", f: "depth.max_out", label: "Max vertical", sub: "cap", min: 0.05, max: 1, c: "var(--violet)" },
+  { k: "heading_max_out", f: "heading.max_out", label: "Max yaw", sub: "cap", min: 0.05, max: 1, c: "var(--amber)" },
+];
+const PRESETS = {
+  gentle: { forward_power: 0.3, hover_bias: 0.2, descent_push: 0.2, depth_max_out: 0.6, heading_max_out: 0.4 },
+  normal: { forward_power: 0.5, hover_bias: 0.5, descent_push: 0.5, depth_max_out: 1.0, heading_max_out: 0.5 },
+  max:    { forward_power: 1.0, hover_bias: 0.7, descent_push: 0.3, depth_max_out: 1.0, heading_max_out: 0.8 },
+};
+let liveOn = false, liveTimer = null;
+(function buildSliders() {
+  $("sliders").innerHTML = SLIDERS.map(s => `<div class="sl" id="sl-${s.k}" style="--c:${s.c}">
+      <span class="nm">${s.label}${s.sub ? `<small>${s.sub}</small>` : ""}</span>
+      <input type="number" step="0.01" min="${s.min}" max="${s.max}" data-k="${s.k}">
+      <input type="range" step="0.01" min="${s.min}" max="${s.max}" data-k="${s.k}"></div>`).join("");
+  for (const el of $("sliders").querySelectorAll("input")) el.addEventListener("input", () => setThrust(el.dataset.k, el.value, el));
+  for (const b of document.querySelectorAll(".presets button")) b.onclick = () => {
+    for (const [k, v] of Object.entries(PRESETS[b.dataset.p])) setThrust(k, v);
+  };
+})();
+function formInput(f) { return $("form").elements[f]; }
+function setThrust(k, v, from) {
+  const s = SLIDERS.find(x => x.k === k), x = Math.min(s.max, Math.max(s.min, Number(v)));
+  if (Number.isNaN(x)) return;
+  const fi = formInput(s.f);
+  if (fi) { fi.value = String(Math.round(x * 100) / 100); fi.dispatchEvent(new Event("input")); }
+  syncSliders(from);
+  if (liveOn) { clearTimeout(liveTimer); liveTimer = setTimeout(sendLive, 120); }
+}
+function thrustValues() {
+  const o = {}; for (const s of SLIDERS) { const fi = formInput(s.f); if (fi) o[s.k] = Number(fi.value); } return o;
+}
+async function sendLive() {
+  try { await api("/api/live", { values: thrustValues() }); msg("live: sent to the running mission"); }
+  catch (err) { msg(err.message, true); }
+}
+function syncSliders(skip) {
+  const v = thrustValues();
+  for (const s of SLIDERS) {
+    if (v[s.k] === undefined) continue;
+    const row = $("sl-" + s.k), [num, rng] = row.querySelectorAll("input");
+    if (num !== skip) num.value = v[s.k].toFixed(2);
+    if (rng !== skip) rng.value = v[s.k];
+    rng.style.setProperty("--p", ((v[s.k] - s.min) / (s.max - s.min) * 100) + "%");
+    row.classList.toggle("changed", formInput(s.f).classList.contains("changed"));
+  }
+  const cap = v.depth_max_out, hold = Math.min(cap, v.hover_bias), desc = Math.min(cap, v.hover_bias + v.descent_push);
+  $("tsum").innerHTML = `descending: <b>${Math.round(desc * 100)}%</b> down + PID<br>holding depth: <b>${Math.round(hold * 100)}%</b> down + PID, capped at <b>${Math.round(cap * 100)}%</b><br>forward legs: <b>${Math.round(v.forward_power * 100)}%</b> · yaw cap <b>${Math.round(v.heading_max_out * 100)}%</b>`
+    + (desc >= 0.99 && cap >= 0.99 ? `<br><span style="color:var(--amber)">full vertical thrust while descending</span>` : "");
+}
+$("keep").onclick = () => $("form").requestSubmit();
+
 /* auto-download: runs saved on the Pi come to this computer when the link is back */
 const seen = new Set(JSON.parse(localStorage.getItem("bs_seen") || "[]"));
 $("autodl").checked = localStorage.getItem("bs_autodl") !== "0";
@@ -497,7 +574,11 @@ function render(s) {
   link("l-fw", fw.running ? "TCP 5760 ON" : fw.paused && fw.enabled ? "TCP PAUSED" : "TCP OFF",
        fw.running ? true : (fw.error && fw.enabled ? "warn" : null));
   $("l-kf").hidden = !hw.kill_file_present;
-  for (const id of ["run", "simrun", "thrust", "checkbar", "save", "reset"]) $(id).disabled = running;
+  for (const id of ["run", "simrun", "thrust", "checkbar", "save", "reset", "keep"]) $(id).disabled = running;
+  liveOn = running && r.kind === "mission";
+  $("livetag").className = "tag" + (liveOn ? " on" : "");
+  document.querySelectorAll(".presets button").forEach(b => b.disabled = running && !liveOn);
+  $("sliders").querySelectorAll("input").forEach(i => i.disabled = running && !liveOn);
   $("fs").disabled = running;
 
   let phase = "idle";

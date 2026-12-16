@@ -155,6 +155,26 @@ class TestMission(unittest.TestCase):
         self.assertIn("tilt", m.reason)
         self.assertFalse(v.state.armed)
 
+    def test_live_thrust_tuning(self):
+        from auv import live
+        cfg, clock, v, m = make()
+        path = os.path.join(tempfile.mkdtemp(), "live.json")
+        m.live = live.LiveTuning(path, log=lambda *_: None)
+        seen = []
+
+        def hook(t, st):
+            if st == "FORWARD1" and not seen:
+                live.write(path, {"forward_power": 0.8, "depth_max_out": 0.7, "bogus": 5, "hover_bias": 9})
+                seen.append(t)
+        trace = run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertAlmostEqual(cfg.mission.forward_power, 0.8)
+        self.assertAlmostEqual(m.depth.pid.max_out, 0.7)
+        self.assertAlmostEqual(cfg.depth.hover_bias, 1.0)          # clamped
+        self.assertEqual(m.fwd, 0.0)                                 # stopped at the end
+        with self.assertRaises(ValueError):
+            live.clean({"forward_power": "nan"})
+
     def test_depth_between_0_and_01_rejected(self):
         cfg = load(os.path.join(HERE, "..", "config.toml"))
         cfg.depth.target_m = 0.05

@@ -39,6 +39,7 @@ def main() -> int:
     ap.add_argument("--no-prompt", action="store_true",
                     help="no Enter / GO prompts: zero depth and start at once (used by the web panel)")
     ap.add_argument("--status-file", help="write live status as JSON here (used by the web panel)")
+    ap.add_argument("--live-file", help="pick up live thrust tuning from this JSON file (web panel sliders)")
     args = ap.parse_args()
 
     status = {"phase": "starting", "sim": args.sim}
@@ -134,6 +135,9 @@ def _run(args, cfg, rl, log, publish, outcome) -> int:
 
     csv_path = rl.path("telemetry.csv")
     mission = QualificationMission(cfg, vehicle, log=log, csv_path=csv_path)
+    if args.live_file:
+        from auv.live import LiveTuning
+        mission.live = LiveTuning(args.live_file, log=log)
 
     def on_signal(signum, _frame):
         mission.stop_requested = True   # the loop aborts and disarms on its next tick

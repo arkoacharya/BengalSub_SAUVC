@@ -34,6 +34,8 @@ class QualificationMission:
         self.last_t = None
         self.reason = ""
         self.stop_requested = False   # set by the signal handler
+        self.live = None              # LiveTuning: thrust values changed from the web panel mid-run
+        self._live_n = 0
         self.base_heading = None
         self.settle_since = None
         self.fwd = 0.0
@@ -98,6 +100,14 @@ class QualificationMission:
         dt = max(1e-3, min(0.2, now - self.last_t))
         self.last_t = now
         m, s = self.cfg.mission, self.v.state
+
+        if self.live is not None:
+            self._live_n += 1
+            if self._live_n % 5 == 0:          # 4 times a second at 20 Hz
+                try:
+                    self.live.apply(self)
+                except Exception as exc:       # tuning must never stop the run
+                    self.log(f"live tune ignored: {exc!r}")
 
         fault = self._safety(now)
         if fault:
