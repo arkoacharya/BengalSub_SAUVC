@@ -68,7 +68,9 @@ ki = 0.003                     # GUESS  removes steady drift from current / thru
 kd = 0.004                     # GUESS  (on measured yaw rate, deg/s)
 rate_ff = 0.015                # GUESS  yaw output per deg/s of commanded turn rate (~1 / max yaw rate)
 i_limit = 0.15
-max_out = 0.5
+max_out = 0.5                  # yaw cap while holding a heading (legs, stops, descent, surfacing)
+turn_max_out = 0.8             # GUESS  yaw cap during the 180 deg turn only, so it turns fast.
+                               #        Lower it if the turn overshoots a lot; companion mode only.
 tolerance_deg = 5.0            # "turn finished" band (both modes)
 
 [mission]
@@ -82,14 +84,24 @@ start_delay_s = 10.0           # after GO: time to let go of the vehicle at the 
 descend_timeout_s = 25.0       # abort if depth not reached in this time
 forward1_s = 15.0
 forward_power = 0.5            # GUESS  MANUAL_CONTROL x / 1000 (full range when JS_GAIN_DEFAULT = 1.0)
-stop_s = 3.0                   # coast to a stop between legs
+stop_s = 0.2                   # pause after leg 1 before the turn starts. Keep it short: the current
+                               # pushes the vehicle off line while it waits (heading hold stays on)
 turn_deg = 180.0
 turn_direction = "cw"          # "cw" (right) or "ccw". The video rule asks for clockwise.
-turn_rate_dps = 30.0           # heading setpoint sweeps at this rate
-turn_settle_s = 1.0
+turn_rate_dps = 90.0           # heading setpoint sweeps at this rate. The sweep never leads the vehicle
+                               # by more than 45 deg, so a high value just means "turn as fast as
+                               # heading.max_out allows" while still forcing the direction
+turn_settle_s = 0.2            # must be inside tolerance_deg this long before leg 2 starts
+turn_exit_rate_dps = 15.0      # ...and turning slower than this (deg/s), so it does not start leg 2
+                               # while still swinging past the goal. An overshoot is pulled back first.
 turn_timeout_s = 20.0
 forward2_s = 15.0
-final_stop_s = 2.0
+final_stop_s = 0.2             # pause after leg 2, then SURFACE
+# End of the run: the depth target ramps back up to the depth at arming (the surface),
+# heading still held, then it disarms. Not used on a surface run (target_m = 0).
+surface_rate_mps = 0.3         # ascent ramp speed
+surface_tolerance_m = 0.08     # "back up" when within this of the start depth
+surface_timeout_s = 10.0       # not up by then: disarm anyway (positively buoyant, floats up)
 mission_timeout_s = 100.0      # hard stop for the whole run, from arming
 
 [safety]

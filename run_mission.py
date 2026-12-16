@@ -125,7 +125,8 @@ def _run(args, cfg, rl, log, publish, outcome) -> int:
     log(f"control: ArduSub mode {cfg.flight_mode}, Bar30 via {cfg.depth.source}, depth hold by {cfg.depth.mode}, "
         f"heading hold by {cfg.heading.mode}")
     log(f"plan: depth {'0 (SURFACE RUN, no descent)' if cfg.surface_run else str(cfg.depth.target_m) + ' m'}, fwd {m.forward1_s}s @ {m.forward_power}, "
-        f"stop {m.stop_s}s, turn {m.turn_deg} {m.turn_direction}, fwd {m.forward2_s}s, "
+        f"stop {m.stop_s}s, turn {m.turn_deg} {m.turn_direction}, fwd {m.forward2_s}s, stop {m.final_stop_s}s, "
+        f"{'disarm' if cfg.surface_run else 'surface'}, "
         f"timeout {m.mission_timeout_s}s")
 
     if not args.sim and not args.no_prompt:

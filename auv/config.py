@@ -55,6 +55,7 @@ class HeadingCfg:
     rate_ff: float = 0.015
     i_limit: float = 0.15
     max_out: float = 0.5
+    turn_max_out: float = 0.8
     tolerance_deg: float = 5.0
 
 
@@ -65,14 +66,18 @@ class MissionCfg:
     descend_timeout_s: float = 25.0
     forward1_s: float = 15.0
     forward_power: float = 0.5
-    stop_s: float = 3.0
+    stop_s: float = 0.2
     turn_deg: float = 180.0
     turn_direction: str = "cw"
-    turn_rate_dps: float = 30.0
-    turn_settle_s: float = 1.0
+    turn_rate_dps: float = 90.0
+    turn_settle_s: float = 0.2
+    turn_exit_rate_dps: float = 15.0
     turn_timeout_s: float = 20.0
     forward2_s: float = 15.0
-    final_stop_s: float = 2.0
+    final_stop_s: float = 0.2
+    surface_rate_mps: float = 0.3
+    surface_tolerance_m: float = 0.08
+    surface_timeout_s: float = 10.0
     mission_timeout_s: float = 100.0
 
 
@@ -138,8 +143,14 @@ class Config:
             raise ValueError('mission.turn_direction must be "cw" or "ccw"')
         if not 0.0 <= m.forward_power <= 1.0:
             raise ValueError("mission.forward_power must be within 0..1")
+        if not 0.0 < self.heading.turn_max_out <= 1.0:
+            raise ValueError("heading.turn_max_out must be within 0..1")
+        if m.stop_s < 0 or m.final_stop_s < 0 or m.turn_settle_s < 0:
+            raise ValueError("mission stop / settle times must be 0 or more")
+        if m.turn_exit_rate_dps <= 0 or m.surface_rate_mps <= 0 or m.surface_tolerance_m <= 0:
+            raise ValueError("mission.turn_exit_rate_dps, surface_rate_mps and surface_tolerance_m must be > 0")
         legs = (m.start_delay_s + m.descend_timeout_s + m.forward1_s + m.stop_s
-                + m.turn_timeout_s + m.forward2_s + m.final_stop_s)
+                + m.turn_timeout_s + m.forward2_s + m.final_stop_s + m.surface_timeout_s)
         if m.mission_timeout_s < m.forward1_s + m.forward2_s:
             raise ValueError("mission.mission_timeout_s is shorter than the two forward legs")
         if m.mission_timeout_s > legs + 60:

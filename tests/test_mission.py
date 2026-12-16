@@ -75,6 +75,54 @@ class TestMission(unittest.TestCase):
             ts = [t for t, st, *_ in trace if st == leg]
             self.assertAlmostEqual(ts[-1] - ts[0], dur, delta=0.15)
 
+    def test_quick_turn_and_return_leg(self):
+        # short stops, overshoot pulled back before leg 2, return heading held, comes back up
+        cfg, clock, v, m = make(yaw_rate_max=120.0, yaw_tau=0.8)   # sluggish, overshoots
+        logs = []
+        m.log = logs.append
+        trace = run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertAlmostEqual(m.return_heading, (m.base_heading + 180) % 360)
+        span = lambda name: [t for t, st, *_ in trace if st == name]
+        for name, dur in (("STOP1", cfg.mission.stop_s), ("STOP2", cfg.mission.final_stop_s)):
+            self.assertLess(span(name)[-1] - span(name)[0], dur + 0.1)
+        # overshot past the goal during the turn, yet leg 2 starts inside the band
+        overshoot = [wrap180(h - m.return_heading) for t, st, d, h, a in trace
+                     if st == "TURN" and t > span("TURN")[0] + 1.0]
+        self.assertGreater(max(overshoot), cfg.heading.tolerance_deg)
+        fwd2 = [wrap180(h - m.return_heading) for t, st, d, h, a in trace if st == "FORWARD2"]
+        self.assertLessEqual(abs(fwd2[0]), cfg.heading.tolerance_deg + 1)
+        self.assertLess(max(abs(e) for e in fwd2), 8)
+        # SURFACE: came back up to the start depth, then disarmed
+        self.assertIn("SURFACE", [st for _, st, *_ in trace])
+        self.assertLessEqual(trace[-1][2], m.start_depth + cfg.mission.surface_tolerance_m)
+        self.assertFalse(v.state.armed)
+        self.assertTrue(any("back at" in line for line in logs))
+
+    def test_return_heading_is_calculated_from_base(self):
+        # the current has swung the bow 20 deg when the turn starts: goal is still base + 180
+        cfg, clock, v, m = make()
+
+        def hook(t, st):
+            if st == "STOP1" and not getattr(m, "_pushed", False):
+                v.state.heading = (m.base_heading + 20) % 360
+                m._pushed = True
+        trace = run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertAlmostEqual(m.return_heading, (m.base_heading + 180) % 360)
+        self.assertLess(abs(wrap180(v.state.heading - m.return_heading)), 10)
+
+    def test_surface_timeout_still_disarms(self):
+        cfg, clock, v, m = make()
+        cfg.mission.surface_timeout_s = 1.0
+
+        def hook(t, st):
+            if st == "SURFACE":
+                v.buoyancy = -2.0           # sinks hard: cannot come up in time
+        run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertFalse(v.state.armed)
+
     def test_autopilot_mode_keeps_pilot_z_neutral(self):
         # ALT_HOLD treats any non-neutral z as pilot input and drops our depth target.
         cfg = load(os.path.join(HERE, "..", "config.toml"))
@@ -86,7 +134,7 @@ class TestMission(unittest.TestCase):
         run_with_hook(cfg, clock, v, m)
         self.assertEqual(m.state, "DONE", m.reason)
         self.assertTrue(all(z == 0.0 for z in v.sent_z))
-        self.assertAlmostEqual(v.depth_target, cfg.depth.target_m)
+        self.assertAlmostEqual(v.depth_target, m.start_depth, delta=0.05)   # SURFACE brought it back up
         self.assertIsNotNone(v.heading_target)
 
     def test_companion_mode_full_run(self):
