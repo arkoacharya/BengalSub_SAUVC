@@ -271,7 +271,20 @@ address, and shows the panel's console with the run output. Open
   not exited in 3 s the panel kills it and force-disarms the Pixhawk
   (`tools/disarm.py`). Works only while the network reaches the Pi: **in the
   water, the mechanical kill switch is the kill.**
-* Live state, depth, heading, armed, the output, and links to the recent logs.
+* Live state, heading compass, depth gauge, thruster PWM and the console.
+* **MAVLink over TCP** switch: runs `socat TCP-LISTEN:5760,reuseaddr,fork
+  FILE:/dev/ttyACM0,raw,echo=0` for QGC on the laptop (QGC > Comm Links > TCP,
+  the Pi's address, port 5760). Only one program can use the Pixhawk's USB
+  port, so it pauses by itself while RUN or THRUST TEST uses the Pixhawk and
+  comes back afterwards. It stays on across panel restarts and reboots
+  (`panel_state.json`). No sudo needed (dialout group).
+* **Run logs, saved on the Pi first**: every run, thrust test and bench test
+  gets its own folder `logs/<time>_<kind>/` with `run.log`, `telemetry.csv`,
+  `mavlink.tlog` (every MAVLink message, opens in MAVExplorer or QGC replay),
+  `config_used.toml`, `console.txt` and `result.json`. Written and flushed on
+  the Pi as the run goes, so a dropped link loses nothing. With
+  **auto-download** on, the panel downloads each new finished run as a zip to
+  the laptop as soon as it can reach the Pi again.
 
 `panel.sh stop` stops the panel (a run in progress is killed and disarmed),
 `panel.sh restart` after a `git pull`, `panel.sh autostart` / `noautostart`

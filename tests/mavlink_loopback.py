@@ -54,7 +54,9 @@ except RuntimeError as e:
 v.m.close()
 # 2) with the Bar30 present, auto picks SCALED_PRESSURE3
 st['sp3'] = True
-v = MavVehicle(LinkCfg(url='udpin:127.0.0.1:14650'), 997.0, log=print, depth_mode='companion')
+import tempfile
+tlog = os.path.join(tempfile.mkdtemp(), 'mavlink.tlog')
+v = MavVehicle(LinkCfg(url='udpin:127.0.0.1:14650'), 997.0, log=print, depth_mode='companion', tlog_path=tlog)
 v.connect(timeout=5)
 assert v.pressure_msg == 'SCALED_PRESSURE3', v.pressure_msg
 v.calibrate_surface(1.0)
@@ -62,6 +64,13 @@ st['press'] = 1013.0 + 0.45*997*9.80665/100   # 0.45 m down
 time.sleep(0.3); v.poll()
 print('depth', round(v.state.depth, 3), 'heading', round(v.state.heading,1), 'roll', round(v.state.roll,2), 'mode', v.state.mode)
 assert abs(v.state.depth - 0.45) < 0.01 and abs(v.state.heading - 270) < 0.1
+time.sleep(1.1); v.poll()
+assert os.path.getsize(tlog) > 0, 'tlog empty'
+from pymavlink import mavutil as _mu
+_r = _mu.mavlink_connection(tlog)
+_types = {m.get_type() for m in iter(lambda: _r.recv_match(), None)}
+assert 'ATTITUDE' in _types, _types
+print('tlog bytes', os.path.getsize(tlog), 'readable:', sorted(_types)[:4])
 assert v.set_mode('STABILIZE'), 'mode'
 assert v.arm(3), 'arm'
 v.send_control(forward=0.5, vertical_down=0.2, yaw=-0.1); time.sleep(0.2); v.poll()

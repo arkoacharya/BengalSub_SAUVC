@@ -11,7 +11,7 @@ ME="$(id -un)"
 
 echo "== packages"
 sudo apt-get update -qq
-sudo apt-get install -y -qq git tmux python3-venv python3-pip i2c-tools
+sudo apt-get install -y -qq git tmux python3-venv python3-pip i2c-tools socat
 
 echo "== serial (dialout) and I2C access for $ME"
 NEED_RELOGIN=0

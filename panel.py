@@ -21,14 +21,17 @@ from __future__ import annotations
 
 import argparse
 import collections
+import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -41,6 +44,8 @@ CONFIG = os.path.join(ROOT, "config.toml")
 LOCAL = local_path(CONFIG)
 LOG_DIR = os.path.join(ROOT, "logs")
 STATUS_FILE = "/tmp/auv_panel_status.json"
+STATE_FILE = os.path.join(ROOT, "panel_state.json")      # panel switches that survive a restart (git-ignored)
+RUN_DIR = re.compile(r"\d{8}_\d{6}_[a-z_]+(_\d+)?")
 HTML = os.path.join(ROOT, "web", "panel.html")
 
 # (group, section, key, label, help). Everything else stays as in config.toml.
@@ -183,7 +188,10 @@ class Runner:
         self.started = None
         self.exit_code = None
         self.killed = False
+        self.disarm_done = threading.Event()
         self.lines: collections.deque = collections.deque(maxlen=400)
+        self.console: list = []          # whole output of this run, saved as console.txt
+        self.log_dir = None              # the run's folder under logs/
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -191,6 +199,7 @@ class Runner:
     def note(self, msg: str) -> None:
         line = f"{datetime.now():%H:%M:%S}  [panel] {msg}"
         self.lines.append(line)
+        self.console.append(line)
         say(line)
 
     def start(self, sim: bool, kind: str = "mission") -> None:
@@ -218,6 +227,11 @@ class Runner:
                 if sim:
                     cmd += ["--sim", "--realtime"]
             self.lines.clear()
+            self.console = []
+            self.log_dir = None
+            self.uses_pixhawk = kind in ("mission", "thrust") and not sim
+            if self.uses_pixhawk:
+                FORWARDER.pause()
             what = {"bar30": "Bar30 CHECK", "thrust": "THRUST TEST"}.get(kind, "RUN")
             what = ("SIM " if sim and kind != "bar30" else "") + what
             self.note(f"{what} pressed: starting " + " ".join(cmd[2:]))
@@ -235,10 +249,31 @@ class Runner:
         for line in proc.stdout:
             line = line.rstrip("\n")
             self.lines.append(line)
+            self.console.append(line)
             say("  " + line)
+            if self.log_dir is None:
+                m = re.search(r"logs[/\\](\d{8}_\d{6}_[a-z_0-9]+)", line)
+                if m:
+                    self.log_dir = m.group(1)
         code = proc.wait()
         self.exit_code = code
         self.note(f"run exited with code {code}")
+        if self.log_dir is None:
+            try:
+                with open(STATUS_FILE) as fh:
+                    self.log_dir = json.load(fh).get("log_dir")
+            except (OSError, ValueError):
+                pass
+        if self.log_dir and RUN_DIR.fullmatch(self.log_dir):
+            try:
+                with open(os.path.join(LOG_DIR, self.log_dir, "console.txt"), "w") as fh:
+                    fh.write("\n".join(self.console) + "\n")
+            except OSError as exc:
+                self.note(f"could not save console.txt: {exc}")
+        if getattr(self, "uses_pixhawk", False):
+            if self.killed:
+                self.disarm_done.wait(30)   # a force-disarm may still need the port
+            FORWARDER.resume()
         if self.killed:
             kf = kill_file()
             if os.path.exists(kf):
@@ -253,6 +288,7 @@ class Runner:
                 self.note(f"{reason}: no panel run in progress; kill file {kf} created")
                 return "no run in progress; kill file created"
             self.killed = True
+            self.disarm_done = threading.Event()
             self.note(f"{reason}: kill file created, stopping run (pid {proc.pid})")
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
@@ -262,6 +298,12 @@ class Runner:
         return "stopping"
 
     def _ensure_dead(self, proc: subprocess.Popen) -> None:
+        try:
+            self._kill_and_disarm(proc)
+        finally:
+            self.disarm_done.set()
+
+    def _kill_and_disarm(self, proc: subprocess.Popen) -> None:
         try:
             proc.wait(timeout=3.0)
             return
@@ -306,6 +348,15 @@ class Runner:
 
 
 RUNNER = Runner()
+FORWARDER = None   # Forwarder, created in main()
+_ADDR = {"t": 0.0, "list": []}
+
+
+def cached_addresses() -> list:
+    """The Pi's IPv4 addresses (for the QGC hint), refreshed every 30 s: Wi-Fi may come up late."""
+    if time.time() - _ADDR["t"] > 30:
+        _ADDR.update(t=time.time(), list=addresses())
+    return _ADDR["list"]
 
 
 def hardware() -> dict:
@@ -323,13 +374,180 @@ def hardware() -> dict:
     return out
 
 
-def recent_logs(n: int = 12) -> list:
+def recent_logs(n: int = 30) -> list:
+    """Run folders (newest first): name, size, result. 'complete' = safe to download now."""
     try:
-        names = [f for f in os.listdir(LOG_DIR) if f.endswith((".csv", ".log"))]
+        names = os.listdir(LOG_DIR)
     except FileNotFoundError:
         return []
-    names.sort(key=lambda f: os.path.getmtime(os.path.join(LOG_DIR, f)), reverse=True)
-    return names[:n]
+    active = None
+    if RUNNER.running():
+        active = RUNNER.log_dir
+        if active is None:
+            try:
+                with open(STATUS_FILE) as fh:
+                    active = json.load(fh).get("log_dir")
+            except (OSError, ValueError):
+                pass
+    out = []
+    for name in names:
+        full = os.path.join(LOG_DIR, name)
+        if not os.path.isdir(full) or not RUN_DIR.fullmatch(name):
+            continue
+        size, result = 0, None
+        for f in os.listdir(full):
+            try:
+                size += os.path.getsize(os.path.join(full, f))
+            except OSError:
+                pass
+        try:
+            with open(os.path.join(full, "result.json")) as fh:
+                result = json.load(fh)
+        except (OSError, ValueError):
+            pass
+        out.append({"name": name, "size": size, "mtime": os.path.getmtime(full),
+                    "result": (result or {}).get("result"), "reason": (result or {}).get("reason", ""),
+                    "complete": name != active})
+    out.sort(key=lambda e: e["name"], reverse=True)
+    return out[:n]
+
+
+def zip_run(name: str) -> bytes:
+    buf = io.BytesIO()
+    folder = os.path.join(LOG_DIR, name)
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(os.listdir(folder)):
+            z.write(os.path.join(folder, f), f"{name}/{f}")
+    return buf.getvalue()
+
+
+# ----------------------------------------------------------------- MAVLink TCP forwarding
+class Forwarder:
+    """MAVLink over TCP for QGC / Mission Planner on the laptop:
+    socat TCP-LISTEN:5760,reuseaddr,fork FILE:/dev/ttyACM0,raw,echo=0
+
+    Only one program may use the Pixhawk's USB port at a time, so while the panel
+    runs anything that talks to the Pixhawk (RUN, THRUST TEST) forwarding is paused
+    and comes back by itself when that ends. Its on/off state survives a panel
+    restart or reboot (panel_state.json). No sudo needed: the dialout group is enough."""
+
+    PORT = 5760
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.enabled = bool(load_state().get("forwarding"))
+        self.paused = False
+        self.proc: subprocess.Popen | None = None
+        self.error = ""
+        self.started = None
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def device(self) -> str:
+        try:
+            return build(read_toml(CONFIG), read_overrides()).link.url
+        except Exception:
+            return build(read_toml(CONFIG)).link.url
+
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def set(self, on: bool) -> None:
+        with self.lock:
+            self.enabled = on
+            save_state(forwarding=on)
+        if on:
+            self._start()
+        else:
+            self._stop()
+        RUNNER.note(f"MAVLink TCP forwarding {'ON' if on else 'OFF'}")
+
+    def pause(self) -> None:
+        with self.lock:
+            self.paused = True
+        if self.running():
+            RUNNER.note("MAVLink TCP forwarding paused: the run needs the Pixhawk port")
+            self._stop()
+
+    def resume(self) -> None:
+        with self.lock:
+            self.paused = False
+        if self.enabled:
+            self._start()
+            RUNNER.note("MAVLink TCP forwarding back on")
+
+    def _start(self) -> None:
+        with self.lock:
+            if self.running() or not self.enabled or self.paused:
+                return
+            exe = shutil.which("socat")
+            dev = self.device()
+            if not exe:
+                self.error = "socat is not installed: sudo apt install -y socat (or run ./setup.sh)"
+                return
+            if not dev.startswith("/dev/"):
+                self.error = f"link.url {dev} is not a serial device"
+                return
+            if not os.path.exists(dev):
+                self.error = f"{dev} not found: Pixhawk not plugged in?"
+                return
+            self.error = ""
+            self.proc = subprocess.Popen(
+                [exe, f"TCP-LISTEN:{self.PORT},reuseaddr,fork", f"FILE:{dev},raw,echo=0"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                start_new_session=True, text=True)
+            self.started = time.time()
+
+    def _stop(self) -> None:
+        with self.lock:
+            proc, self.proc = self.proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)     # also ends the per-client children of fork
+            proc.wait(timeout=3)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+        time.sleep(0.3)                             # let the kernel release the tty
+
+    def _watch(self) -> None:
+        """Start it at panel start if it was on, and restart it if it dies (Pixhawk replugged)."""
+        while True:
+            if self.enabled and not self.paused and not self.running():
+                proc = self.proc
+                if proc is not None and proc.poll() is not None:
+                    err = (proc.stderr.read() or "").strip().splitlines()
+                    self.error = f"socat exited: {err[-1] if err else proc.returncode}; retrying"
+                    self.proc = None
+                self._start()
+            time.sleep(3)
+
+    def view(self) -> dict:
+        return {"enabled": self.enabled, "running": self.running(), "paused": self.paused,
+                "port": self.PORT, "device": self.device(), "error": self.error}
+
+    def shutdown(self) -> None:
+        self._stop()
+
+
+def load_state() -> dict:
+    try:
+        with open(STATE_FILE) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(**kw) -> None:
+    st = load_state()
+    st.update(kw)
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(st, fh)
+    os.replace(tmp, STATE_FILE)
 
 
 # ----------------------------------------------------------------- HTTP
@@ -365,17 +583,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
         if path == "/api/state":
             return self._json({"run": RUNNER.view(), "hardware": hardware(), "logs": recent_logs(),
-                               "now": time.time()})
+                               "forwarding": FORWARDER.view(), "addresses": cached_addresses(), "now": time.time()})
         if path == "/api/params":
             try:
                 return self._json(params_view())
             except Exception as exc:
                 return self._json({"error": f"config.toml: {exc}"}, 500)
-        m = re.fullmatch(r"/logs/([\w.\-]+\.(csv|log))", path)
-        if m and os.path.isfile(os.path.join(LOG_DIR, m.group(1))):
-            with open(os.path.join(LOG_DIR, m.group(1)), "rb") as fh:
-                return self._send(200, fh.read(), "text/plain; charset=utf-8",
-                                  {"Content-Disposition": f'attachment; filename="{m.group(1)}"'})
+        m = re.fullmatch(r"/logs/([\w\-]+)\.zip", path)
+        if m and RUN_DIR.fullmatch(m.group(1)) and os.path.isdir(os.path.join(LOG_DIR, m.group(1))):
+            return self._send(200, zip_run(m.group(1)), "application/zip",
+                              {"Content-Disposition": f'attachment; filename="bengalsub_{m.group(1)}.zip"'})
         self._send(404, b"not found", "text/plain")
 
     def do_POST(self):
@@ -385,6 +602,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json({"error": "bad JSON"}, 400)
         try:
+            if path == "/api/forwarding":
+                FORWARDER.set(bool(body.get("on")))
+                return self._json({"ok": True, "forwarding": FORWARDER.view()})
             if path == "/api/kill":
                 return self._json({"ok": True, "result": RUNNER.kill()})
             if path == "/api/params":
@@ -436,7 +656,9 @@ def main() -> int:
     ap.add_argument("--host", default="0.0.0.0")
     a = ap.parse_args()
 
+    global FORWARDER
     build(read_toml(CONFIG))   # fail now, loudly, if config.toml itself is broken
+    FORWARDER = Forwarder()
     os.makedirs(LOG_DIR, exist_ok=True)
     httpd = ThreadingHTTPServer((a.host, a.port), Handler)
     httpd.daemon_threads = True
@@ -456,6 +678,7 @@ def main() -> int:
         console("panel stopping")
     finally:
         RUNNER.shutdown()
+        FORWARDER.shutdown()
         httpd.server_close()
     return 0
 

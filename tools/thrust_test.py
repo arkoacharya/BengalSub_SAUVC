@@ -27,12 +27,12 @@ import os
 import signal
 import sys
 import time
-from datetime import datetime
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
 
 from auv.config import load, local_path  # noqa: E402
+from auv.runlog import RunLog            # noqa: E402
 
 VERTICAL_OUTPUTS = (7, 8, 9, 10)   # motors 5-8 of Vectored6DOF on outputs 7-10
 
@@ -56,16 +56,11 @@ def main() -> int:
     if not 0.0 < vertical <= 1.0 or not 0.5 <= a.seconds <= 15.0:
         raise SystemExit("--vertical must be 0..1 and --seconds 0.5..15")
 
-    os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
-    log_fh = open(os.path.join(ROOT, "logs", f"thrust_{datetime.now():%Y%m%d_%H%M%S}.log"), "w")
+    rl = RunLog("thrust", sim=a.sim)              # logs/<time>_thrust/
+    log = rl.log
+    rl.save_config(cfg)
 
-    def log(msg: str) -> None:
-        line = f"{datetime.now():%H:%M:%S.%f}"[:-3] + f"  {msg}"
-        print(line, flush=True)
-        log_fh.write(line + "\n")
-        log_fh.flush()
-
-    status = {"phase": "thrust test"}
+    status = {"phase": "thrust test", "log_dir": rl.name}
 
     def publish(**kw) -> None:
         if not a.status_file:
@@ -95,7 +90,7 @@ def main() -> int:
             from auv.bar30 import Bar30, Bar30Reader
             reader = Bar30Reader(Bar30(bus=cfg.depth.i2c_bus, model=cfg.depth.bar30_model, log=log), log=log).start()
         v = MavVehicle(cfg.link, cfg.depth.water_density, log=log, depth_mode=cfg.depth.mode,
-                       depth_reader=reader)
+                       depth_reader=reader, tlog_path=rl.path("mavlink.tlog"))
         now_fn, sleep_fn = time.monotonic, time.sleep
 
     stop = {"why": None}
@@ -181,6 +176,7 @@ def main() -> int:
     elif not a.sim:
         log("no SERVO_OUTPUT_RAW received from the Pixhawk, cannot show PWM")
     publish(phase="finished", state=result, reason=stop["why"] or "", armed=False, max_depth=round(max_depth, 2))
+    rl.finish(result, stop["why"] or "", max_depth=round(max_depth, 2))
     return 0 if result == "DONE" else 1
 
 

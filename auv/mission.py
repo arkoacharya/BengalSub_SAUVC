@@ -43,6 +43,7 @@ class QualificationMission:
         if csv_path:
             os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
             self._csv_fh = open(csv_path, "w", newline="")
+            self._csv_rows = 0
             self._csv = csv.writer(self._csv_fh)
             self._csv.writerow(["t", "state", "depth", "depth_sp", "bar30_depth", "heading",
                                 "heading_sp", "fwd", "vert", "yaw", "roll", "pitch", "armed", "mode"])
@@ -209,10 +210,18 @@ class QualificationMission:
                                 f"{s.heading:.1f}", f"{self.heading.setpoint:.1f}",
                                 f"{self.fwd:.2f}", f"{vert:.3f}", f"{yaw:.3f}",
                                 f"{s.roll:.1f}", f"{s.pitch:.1f}", int(s.armed), s.mode])
+            self._csv_rows += 1
+            if self._csv_rows % 20 == 0:      # once a second: a cut-off run keeps its telemetry
+                self._csv_fh.flush()
         return self.state
 
     def close(self) -> None:
-        if self._csv:
+        if self._csv and not self._csv_fh.closed:
+            self._csv_fh.flush()
+            try:
+                os.fsync(self._csv_fh.fileno())
+            except OSError:
+                pass
             self._csv_fh.close()
 
 

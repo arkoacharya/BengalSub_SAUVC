@@ -17,17 +17,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import traceback
 import os
 import signal
 import sys
 import time
-from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from auv.config import load, local_path           # noqa: E402
 from auv.mission import QualificationMission, run_loop  # noqa: E402
+from auv.runlog import RunLog                     # noqa: E402
 
 
 def main() -> int:
@@ -57,21 +58,30 @@ def main() -> int:
     publish()
     overrides = local_path(args.config)
     cfg = load(args.config, overrides)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_dir = os.path.join(HERE, "logs")
-    os.makedirs(log_dir, exist_ok=True)
-    log_fh = open(os.path.join(log_dir, f"run_{stamp}.log"), "w")
+    rl = RunLog("run", sim=args.sim)
+    log = rl.log
+    rl.save_config(cfg)
+    publish(log_dir=rl.name)
+    outcome = {"result": "ERROR", "reason": "stopped before the mission started"}
+    try:
+        code = _run(args, cfg, rl, log, publish, outcome)
+    except BaseException as exc:
+        log(f"ERROR: {exc!r}")
+        log(traceback.format_exc().rstrip())
+        outcome.update(reason=repr(exc))
+        raise
+    finally:
+        rl.finish(outcome["result"], outcome["reason"])
+    return code
 
-    def log(msg: str) -> None:
-        line = f"{datetime.now():%H:%M:%S.%f}"[:-3] + f"  {msg}"
-        print(line, flush=True)
-        log_fh.write(line + "\n")
-        log_fh.flush()
 
+def _run(args, cfg, rl, log, publish, outcome) -> int:
+    overrides = local_path(args.config)
     if os.path.exists(overrides):
         log(f"using values from {os.path.basename(overrides)} (set in the web panel) over config.toml")
     if os.path.exists(cfg.safety.kill_file):
         log(f"Kill file {cfg.safety.kill_file} exists. Remove it (rm {cfg.safety.kill_file}) and start again.")
+        outcome.update(reason="kill file present")
         return 2
 
     if args.sim:
@@ -91,7 +101,7 @@ def main() -> int:
             reader = Bar30Reader(Bar30(bus=cfg.depth.i2c_bus, model=cfg.depth.bar30_model, log=log), log=log).start()
             log(f"Bar30 on I2C bus {cfg.depth.i2c_bus} started")
         vehicle = MavVehicle(cfg.link, cfg.depth.water_density, log=log, depth_mode=cfg.depth.mode,
-                             depth_reader=reader)
+                             depth_reader=reader, tlog_path=rl.path("mavlink.tlog"))
         clock_fn, sleep_fn = time.monotonic, time.sleep
 
     publish(phase="connecting")
@@ -122,7 +132,7 @@ def main() -> int:
         if answer != "GO":
             log("Not started. Vehicle was not armed."); return 0
 
-    csv_path = os.path.join(log_dir, f"run_{stamp}{'_sim' if args.sim else ''}.csv")
+    csv_path = rl.path("telemetry.csv")
     mission = QualificationMission(cfg, vehicle, log=log, csv_path=csv_path)
 
     def on_signal(signum, _frame):
@@ -156,8 +166,9 @@ def main() -> int:
 
     final = run_loop(mission, vehicle, cfg.safety.loop_hz, clock=clock_fn, sleep=sleep_fn, on_tick=on_tick)
     publish(phase="finished", state=final, reason=mission.reason, armed=bool(vehicle.state.armed))
+    outcome.update(result=final, reason=mission.reason)
     log(f"finished: {final} {mission.reason}".rstrip())
-    log(f"telemetry: {csv_path}")
+    log(f"logs: {rl.dir}")
     if args.sim:
         log(f"sim: travelled {vehicle.x:.1f} m, final heading {vehicle.state.heading:.1f} deg")
     return 0 if final == "DONE" else 1

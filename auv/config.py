@@ -196,10 +196,13 @@ def load(path: str, overrides_path: str | None = None) -> Config:
     return build(read_toml(path), overrides)
 
 
-def write_overrides(path: str, overrides: dict) -> None:
+PANEL_HEADER = ("# Written by the web panel (panel.py). Values here override config.toml.\n"
+                "# Delete this file (or press 'Reset to config.toml' in the panel) to go back.")
+
+
+def write_overrides(path: str, overrides: dict, header: str = PANEL_HEADER) -> None:
     """Write {section: {key: value}} as a flat TOML file (atomically)."""
-    lines = ["# Written by the web panel (panel.py). Values here override config.toml.",
-             "# Delete this file (or press 'Reset to config.toml' in the panel) to go back.", ""]
+    lines = [header, ""]
     for sec in SECTIONS:
         vals = overrides.get(sec) or {}
         if not vals:

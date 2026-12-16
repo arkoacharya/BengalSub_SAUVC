@@ -2,346 +2,585 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BengalSub panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#030a12">
+<title>BengalSub · Mission Control</title>
 <style>
-  :root {
-    --bg: #0f1419; --card: #182029; --line: #2a3542; --text: #e6edf3; --dim: #8b98a5;
-    --go: #2ea043; --go-hi: #3fb950; --kill: #da3633; --kill-hi: #f85149; --warn: #d29922; --acc: #58a6ff;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-           padding: 10px 16px; border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 17px; margin: 0 8px 0 0; }
-  .chip { font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
-  .chip.ok { color: var(--go-hi); border-color: #23863655; }
-  .chip.bad { color: var(--kill-hi); border-color: #da363388; }
-  .chip.warn { color: var(--warn); border-color: #d2992288; }
-  main { max-width: 1100px; margin: 0 auto; padding: 14px; display: grid; gap: 14px;
-         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
-  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; }
-  .span2 { grid-column: 1 / -1; }
-  #banner { display: none; background: var(--kill); color: #fff; padding: 8px 16px; font-weight: 600; }
-  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: #21262d; color: var(--text);
-           padding: 8px 14px; cursor: pointer; }
-  button:hover:not(:disabled) { border-color: var(--dim); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  #run { background: var(--go); border-color: var(--go); font-size: 20px; font-weight: 700; padding: 18px; }
-  #run.confirm { background: var(--warn); border-color: var(--warn); color: #111; }
-  #kill { background: var(--kill); border-color: var(--kill); font-size: 26px; font-weight: 800; padding: 22px;
-          grid-column: 1 / -1; letter-spacing: .08em; }
-  #kill:hover { background: var(--kill-hi); }
-  #simrun, #checkbar, #thrust { font-size: 15px; }
-  #thrust.confirm { background: var(--warn); border-color: var(--warn); color: #111; }
-  .pwm { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; font-size: 12px; align-content: center; }
-  .pwm div { background: #11171d; border-radius: 6px; padding: 4px 6px; text-align: center; font-variant-numeric: tabular-nums; }
-  .pwm div.v { outline: 1px solid var(--acc); }
-  .pwm b { display: block; font-size: 15px; }
-  .note { color: var(--dim); font-size: 13px; margin: 10px 0 0; }
-  .state { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-  #phase { font-size: 28px; font-weight: 700; }
-  #armed { font-weight: 700; padding: 2px 10px; border-radius: 6px; font-size: 14px; }
-  #armed.on { background: var(--kill); color: #fff; } #armed.off { background: #30363d; color: var(--dim); }
-  #reason { color: var(--kill-hi); font-weight: 600; }
-  .steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0; }
-  .steps span { font-size: 11px; padding: 3px 7px; border-radius: 4px; background: #21262d; color: var(--dim); }
-  .steps span.done { color: var(--go-hi); }
-  .steps span.now { background: var(--acc); color: #0d1117; font-weight: 700; }
-  .steps span.abort { background: var(--kill); color: #fff; font-weight: 700; }
-  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .num { background: #11171d; border-radius: 8px; padding: 8px 10px; }
-  .num b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-  .num small { color: var(--dim); font-size: 12px; }
-  fieldset { border: 0; margin: 0; padding: 0; }
-  details { border-top: 1px solid var(--line); padding: 8px 0; }
-  details:first-of-type { border-top: 0; }
-  summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; margin-top: 8px; }
-  label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--dim); }
-  label .row { display: flex; gap: 6px; align-items: center; }
-  input, select { font: inherit; width: 100%; background: #0d1117; color: var(--text); border: 1px solid var(--line);
-                  border-radius: 6px; padding: 7px 8px; }
-  input.changed, select.changed { border-color: var(--warn); }
-  label .unit { color: var(--dim); font-size: 12px; white-space: nowrap; min-width: 44px; }
-  label .base { font-size: 11px; color: var(--warn); }
-  .formbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
-  #formmsg { font-size: 13px; }
-  #formmsg.err { color: var(--kill-hi); } #formmsg.ok { color: var(--go-hi); }
-  pre#log { margin: 0; height: 300px; overflow: auto; background: #0b0f14; border-radius: 8px; padding: 10px;
-            font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
-  #logs a { color: var(--acc); font-size: 13px; margin-right: 12px; display: inline-block; }
+/* BengalSub mission control. System fonts only: the pool has no internet. */
+:root {
+  --abyss: #030a12; --panel: rgba(9, 28, 44, .72);
+  --line: rgba(84, 214, 255, .16); --line-hi: rgba(84, 214, 255, .42);
+  --ink: #d9f3ff; --dim: #6f93ab; --faint: #3c5a70;
+  --sonar: #3ee6ff; --sonar-dim: rgba(62, 230, 255, .14);
+  --kelp: #4dffa6; --amber: #ffb547; --coral: #ff4d5e; --coral-hi: #ff6b79; --violet: #9d8cff;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --r: 14px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  color: var(--ink); font: 14px/1.45 var(--sans); background: var(--abyss);
+  background-image:
+    radial-gradient(1200px 600px at 15% -10%, rgba(62, 230, 255, .10), transparent 60%),
+    radial-gradient(900px 700px at 110% 10%, rgba(157, 140, 255, .08), transparent 60%),
+    radial-gradient(1000px 800px at 50% 120%, rgba(0, 90, 140, .25), transparent 60%),
+    linear-gradient(180deg, #04101c 0%, #020810 100%);
+  background-attachment: fixed;
+}
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background-image: linear-gradient(rgba(62,230,255,.035) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(62,230,255,.035) 1px, transparent 1px);
+  background-size: 48px 48px; -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+  mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+}
+.bubbles { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 0; }
+.bubbles i { position: absolute; bottom: -20px; border-radius: 50%; border: 1px solid rgba(62,230,255,.35);
+  animation: rise linear infinite; opacity: .5; }
+@keyframes rise { to { transform: translate(var(--dx, 20px), -110vh); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .bubbles { display: none; } .sweep { animation: none !important; } }
+
+.wrap { position: relative; z-index: 1; max-width: 1480px; margin: 0 auto; padding: 0 18px 110px; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.label { font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+
+header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 16px 0 14px; }
+.brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+.brand svg { filter: drop-shadow(0 0 8px rgba(62,230,255,.5)); }
+.brand h1 { margin: 0; font: 800 19px/1 var(--sans); letter-spacing: .22em; }
+.brand h1 span { color: var(--sonar); }
+.brand small { display: block; font: 600 10px/1.6 var(--mono); letter-spacing: .2em; color: var(--dim); margin-top: 3px; }
+.links { display: flex; gap: 8px; flex-wrap: wrap; }
+.link { display: flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(6,19,31,.7); font: 600 11px/1 var(--mono); letter-spacing: .06em; color: var(--dim); }
+.link .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.link.ok { color: var(--ink); } .link.ok .dot { background: var(--kelp); box-shadow: 0 0 8px var(--kelp); }
+.link.bad { color: var(--coral-hi); border-color: rgba(255,77,94,.4); } .link.bad .dot { background: var(--coral); box-shadow: 0 0 8px var(--coral); }
+.link.warn { color: var(--amber); border-color: rgba(255,181,71,.4); } .link.warn .dot { background: var(--amber); }
+#clock { font: 600 13px var(--mono); color: var(--dim); letter-spacing: .08em; }
+
+#banner { display: none; position: sticky; top: 0; z-index: 20; margin: 0 -18px; padding: 10px 18px;
+  background: linear-gradient(90deg, #5a0d17, #8e1626); color: #fff; font-weight: 700; letter-spacing: .04em;
+  border-bottom: 1px solid var(--coral); }
+
+.grid { display: grid; gap: 16px; grid-template-columns: 340px minmax(0, 1fr) 360px; align-items: start; }
+@media (max-width: 1250px) { .grid { grid-template-columns: 330px minmax(0, 1fr); } .side { grid-column: 1 / -1; } }
+@media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.card { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
+  padding: 16px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 20px 50px -30px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.03); }
+.card::before, .card::after { content: ""; position: absolute; width: 14px; height: 14px; border: 2px solid var(--sonar); opacity: .55; pointer-events: none; }
+.card::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: var(--r); }
+.card::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: var(--r); }
+.card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.stack { display: grid; gap: 16px; }
+
+.state-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#phase { font: 800 30px/1.05 var(--sans); letter-spacing: .02em; text-transform: uppercase;
+  background: linear-gradient(180deg, #fff, #9feeff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+#phase.abort { background: none; -webkit-text-fill-color: var(--coral-hi); color: var(--coral-hi); }
+#armed { font: 800 11px/1 var(--mono); letter-spacing: .14em; padding: 6px 9px; border-radius: 6px; }
+#armed.off { color: var(--dim); background: rgba(111,147,171,.12); border: 1px solid var(--line); }
+#armed.on { color: #fff; background: var(--coral); box-shadow: 0 0 22px rgba(255,77,94,.6); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 6px rgba(255,77,94,.3); } }
+.tag { font: 700 10px/1 var(--mono); letter-spacing: .12em; padding: 5px 7px; border-radius: 5px; color: var(--violet); border: 1px solid rgba(157,140,255,.4); }
+#reason { color: var(--coral-hi); font-weight: 600; margin-top: 6px; }
+
+.track { list-style: none; margin: 14px 0 4px; padding: 0 0 0 4px; display: grid; }
+.track li { position: relative; display: flex; align-items: center; gap: 10px; padding: 4px 0 4px 18px; font: 600 11.5px var(--mono); letter-spacing: .08em; color: var(--faint); }
+.track li::before { content: ""; position: absolute; left: 3px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; border: 1.5px solid var(--faint); background: var(--abyss); z-index: 1; }
+.track li::after { content: ""; position: absolute; left: 6.5px; top: 50%; height: 100%; width: 1px; background: var(--faint); opacity: .5; }
+.track li:last-child::after { display: none; }
+.track li.done { color: var(--dim); } .track li.done::before { background: var(--kelp); border-color: var(--kelp); }
+.track li.now { color: var(--sonar); } .track li.now::before { background: var(--sonar); border-color: var(--sonar); box-shadow: 0 0 0 4px rgba(62,230,255,.18), 0 0 14px var(--sonar); }
+.track li.abort { color: var(--coral-hi); } .track li.abort::before { background: var(--coral); border-color: var(--coral); }
+.track li .t { margin-left: auto; color: var(--dim); font-weight: 500; }
+
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+button { font: inherit; cursor: pointer; color: var(--ink); border-radius: 11px; border: 1px solid var(--line-hi);
+  background: linear-gradient(180deg, rgba(20,52,76,.9), rgba(9,28,44,.9)); padding: 10px 12px; transition: transform .06s, border-color .15s, box-shadow .15s; }
+button:hover:not(:disabled) { border-color: var(--sonar); box-shadow: 0 0 0 3px var(--sonar-dim); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: .38; cursor: not-allowed; }
+button small { display: block; font: 500 10.5px var(--mono); color: var(--dim); letter-spacing: .04em; margin-top: 3px; }
+.btn-title { font: 800 13px var(--sans); letter-spacing: .14em; }
+#run { grid-column: 1 / -1; padding: 18px; border: 0; color: #00140c;
+  background: linear-gradient(180deg, #6dffb7, #22c97a); box-shadow: 0 10px 30px -10px rgba(77,255,166,.6); }
+#run .btn-title { font-size: 20px; letter-spacing: .3em; }
+#run small { color: rgba(0,20,12,.65); }
+#run.confirm, #thrust.confirm { background: linear-gradient(180deg, #ffd08a, var(--amber)); color: #1d1200; border-color: var(--amber); }
+#run.confirm small, #thrust.confirm small { color: rgba(29,18,0,.7); }
+#kill, #kill2 { grid-column: 1 / -1; padding: 20px; border: 0; color: #fff; font: 900 26px/1 var(--sans); letter-spacing: .35em;
+  background: repeating-linear-gradient(135deg, #e23545 0 18px, #c9283a 18px 36px); box-shadow: 0 12px 34px -10px rgba(255,77,94,.75), inset 0 0 0 2px rgba(255,255,255,.15); }
+#kill:hover, #kill2:hover { filter: brightness(1.12); box-shadow: 0 0 0 4px rgba(255,77,94,.25), 0 12px 34px -10px rgba(255,77,94,.9); }
+#kill small { color: rgba(255,255,255,.75); letter-spacing: .1em; font-size: 10.5px; }
+.note { color: var(--dim); font-size: 12px; margin: 12px 0 0; }
+
+.instruments { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 16px; align-items: stretch; }
+@media (max-width: 560px) { .instruments { grid-template-columns: minmax(0, 1fr) 100px; } }
+.compass-box { display: grid; place-items: center; position: relative; }
+#compass { width: 100%; max-width: 380px; aspect-ratio: 1; }
+.compass-read { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; text-align: center; }
+.compass-read b { display: block; font: 700 40px/1 var(--mono); color: #fff; text-shadow: 0 0 18px rgba(62,230,255,.6), 0 0 4px #000; }
+.compass-read span { font: 600 11px var(--mono); color: var(--amber); letter-spacing: .1em; }
+.sweep { transform-origin: 200px 200px; animation: sweep 4s linear infinite; }
+@keyframes sweep { to { transform: rotate(360deg); } }
+
+.gauge { position: relative; border-radius: 12px; border: 1px solid var(--line); overflow: hidden; min-height: 340px;
+  background: linear-gradient(180deg, rgba(62,230,255,.05), rgba(0,40,80,.35)); }
+.gauge .water { position: absolute; left: 0; right: 0; top: 0; height: 0%; transition: height .4s ease;
+  background: linear-gradient(180deg, rgba(62,230,255,.10), rgba(62,230,255,.35)); border-bottom: 2px solid var(--sonar);
+  box-shadow: 0 6px 20px -4px rgba(62,230,255,.6); }
+.gauge .tick { position: absolute; left: 0; width: 100%; border-top: 1px dashed rgba(111,147,171,.25); font: 600 9.5px var(--mono); color: var(--faint); padding-left: 4px; }
+.gauge .tgt { position: absolute; left: 0; right: 0; border-top: 2px solid var(--amber); }
+.gauge .tgt span, .gauge .max span { position: absolute; right: 4px; top: -15px; font: 700 9.5px var(--mono); }
+.gauge .tgt span { color: var(--amber); }
+.gauge .max { position: absolute; left: 0; right: 0; border-top: 2px solid var(--coral); background: repeating-linear-gradient(135deg, rgba(255,77,94,.18) 0 6px, transparent 6px 12px); bottom: 0; }
+.gauge .max span { color: var(--coral-hi); }
+.gauge .read { position: absolute; left: 8px; right: 8px; top: 8px; text-align: center; z-index: 2; padding: 6px 4px; border-radius: 9px; background: rgba(3,10,18,.72); border: 1px solid var(--line); }
+.gauge .read b { font: 700 24px var(--mono); color: #fff; display: block; }
+
+.readouts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+@media (max-width: 560px) { .readouts { grid-template-columns: repeat(2, 1fr); } }
+.ro { padding: 10px 12px; border-radius: 10px; background: rgba(3,10,18,.55); border: 1px solid var(--line); min-width: 0; }
+.ro b { display: block; font: 700 19px/1.2 var(--mono); color: #fff; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.thrusters { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+.th { text-align: center; min-width: 0; }
+.th .bar { position: relative; height: 92px; border-radius: 8px; background: rgba(3,10,18,.6); border: 1px solid var(--line); overflow: hidden; }
+.th .bar::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--faint); }
+.th .fill { position: absolute; left: 18%; right: 18%; border-radius: 3px; transition: height .25s; }
+.th .fill.up { bottom: 50%; background: linear-gradient(0deg, rgba(62,230,255,.3), var(--sonar)); }
+.th .fill.down { top: 50%; background: linear-gradient(180deg, rgba(157,140,255,.3), var(--violet)); }
+.th .lbl { font: 700 10px var(--mono); color: var(--dim); margin-top: 5px; letter-spacing: .06em; }
+.th.v .lbl { color: var(--sonar); }
+.th .pw { font: 600 10.5px var(--mono); color: var(--ink); }
+
+.switch { display: flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; }
+.switch input { display: none; }
+.switch .knob { position: relative; width: 50px; height: 28px; border-radius: 999px; background: rgba(111,147,171,.25); border: 1px solid var(--line-hi); transition: background .2s; flex: none; }
+.switch .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--dim); transition: transform .2s, background .2s; }
+.switch input:checked + .knob { background: rgba(62,230,255,.25); border-color: var(--sonar); }
+.switch input:checked + .knob::after { transform: translateX(22px); background: var(--sonar); box-shadow: 0 0 12px var(--sonar); }
+.switch.sm .knob { width: 40px; height: 22px; } .switch.sm .knob::after { width: 14px; height: 14px; }
+.switch.sm input:checked + .knob::after { transform: translateX(18px); }
+.fw-info { margin-top: 10px; font: 12px var(--mono); color: var(--dim); line-height: 1.6; }
+.fw-info code { color: var(--sonar); background: rgba(62,230,255,.08); padding: 1px 6px; border-radius: 4px; }
+.fw-info .err { color: var(--amber); }
+
+.logs { display: grid; gap: 8px; max-height: 430px; overflow: auto; padding-right: 2px; }
+.log { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 10px; background: rgba(3,10,18,.55); border: 1px solid var(--line); }
+.log .pill { font: 800 9.5px var(--mono); letter-spacing: .1em; padding: 4px 6px; border-radius: 5px; min-width: 50px; text-align: center; }
+.pill.DONE { color: #00140c; background: var(--kelp); } .pill.ABORT, .pill.ERROR { color: #fff; background: var(--coral); }
+.pill.LIVE { color: #001018; background: var(--sonar); } .pill.none { color: var(--dim); border: 1px solid var(--line); }
+.log .nm { font: 600 11.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log .sub { font: 11px var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log a { font: 700 11px var(--mono); letter-spacing: .06em; color: var(--sonar); text-decoration: none; padding: 6px 9px; border: 1px solid var(--line-hi); border-radius: 8px; }
+.log a:hover { background: var(--sonar-dim); }
+.log.new { border-color: var(--sonar); }
+
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.tabs button { padding: 7px 12px; border-radius: 999px; font: 700 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; background: transparent; border-color: var(--line); color: var(--dim); }
+.tabs button.on { color: #001018; background: var(--sonar); border-color: var(--sonar); }
+.tabs button .n { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; background: var(--amber); color: #1d1200; font-size: 10px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
+.fields[hidden] { display: none; }
+.field { display: grid; gap: 5px; }
+.field .fl { font-size: 12px; color: var(--dim); }
+.field .row { display: flex; align-items: center; gap: 8px; }
+.field .unit { font: 600 11px var(--mono); color: var(--faint); min-width: 40px; }
+.field .base { font: 11px var(--mono); color: var(--amber); min-height: 14px; }
+input, select { width: 100%; font: 600 14px var(--mono); color: #fff; background: rgba(3,10,18,.7); border: 1px solid var(--line-hi); border-radius: 9px; padding: 9px 10px; outline: none; }
+input:focus, select:focus { border-color: var(--sonar); box-shadow: 0 0 0 3px var(--sonar-dim); }
+input.changed, select.changed { border-color: var(--amber); }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.formbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+#formmsg { font: 12px var(--mono); } #formmsg.err { color: var(--coral-hi); } #formmsg.ok { color: var(--kelp); }
+
+#log { margin: 0; height: 300px; overflow: auto; border-radius: 10px; padding: 12px 14px; background: rgba(1,5,10,.8); border: 1px solid var(--line);
+  font: 12px/1.55 var(--mono); color: #a9d6ea; white-space: pre-wrap; }
+
+.dock { display: none; }
+@media (max-width: 820px) {
+  .dock { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(3,10,18,.92); border-top: 1px solid var(--coral); }
+  .dock button { width: 100%; padding: 14px; font-size: 20px; }
+}
 </style>
 </head>
 <body>
-<div id="banner">Panel unreachable. KILL will not work: use the mechanical kill switch.</div>
+<div class="bubbles" id="bubbles"></div>
+<div class="wrap">
+<div id="banner">LINK LOST · panel unreachable · KILL will not work · use the mechanical kill switch</div>
 <header>
-  <h1>BengalSub</h1>
-  <span class="chip" id="c-conn">connecting…</span>
-  <span class="chip" id="c-px">Pixhawk</span>
-  <span class="chip" id="c-bar">Bar30</span>
-  <span class="chip warn" id="c-kf" hidden>kill file present (cleared at next RUN)</span>
+  <div class="brand">
+    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="18" fill="none" stroke="#3ee6ff" stroke-opacity=".35"/>
+      <circle cx="20" cy="20" r="11" fill="none" stroke="#3ee6ff" stroke-opacity=".6"/>
+      <path d="M9 22c3-5 7-7 12-7s8 2 10 5l-3 2c-2-1-5-2-7-2-4 0-7 1-9 4z" fill="#3ee6ff"/>
+      <circle cx="26" cy="19" r="1.6" fill="#030a12"/>
+      <path d="M20 2v6M20 32v6M2 20h6M32 20h6" stroke="#3ee6ff" stroke-width="1.5"/>
+    </svg>
+    <div><h1>BENGAL<span>SUB</span></h1><small>SAUVC 2027 · MISSION CONTROL</small></div>
+  </div>
+  <div class="links">
+    <span class="link" id="l-panel"><span class="dot"></span><span>PANEL</span></span>
+    <span class="link" id="l-px"><span class="dot"></span><span>PIXHAWK</span></span>
+    <span class="link" id="l-bar"><span class="dot"></span><span>BAR30</span></span>
+    <span class="link" id="l-fw"><span class="dot"></span><span>TCP 5760</span></span>
+    <span class="link warn" id="l-kf" hidden><span class="dot"></span><span>KILL FILE</span></span>
+  </div>
+  <span id="clock" class="mono">--:--:--</span>
 </header>
-<main>
-  <section class="card">
-    <h2>Run</h2>
-    <div class="controls">
-      <button id="run">RUN</button>
-      <button id="simrun" title="Runs the same mission against the simulator, in real time. Nothing arms.">SIM RUN<br><small>simulator, nothing arms</small></button>
-      <button id="checkbar" title="Reads the Bar30 for 60 s (zeroed at start) and shows the pressure live. Nothing arms. KILL stops it.">CHECK BAR30<br><small>live pressure, 60 s</small></button>
-      <button id="thrust" title="Arms, pushes straight down at Max vertical thrust for 5 s, shows depth and thruster PWM, disarms. Vehicle in the water at the surface.">THRUST TEST<br><small>full down 5 s, shows PWM</small></button>
-      <div class="pwm" id="pwm"></div>
-      <button id="kill">KILL</button>
-    </div>
-    <p class="note">RUN saves the values below, zeroes the depth straight away (vehicle floating at the surface,
-      Bar30 just under water), counts down, then arms. KILL (or Esc) works only while this page reaches the Pi.
-      In the water, use the mechanical kill switch.</p>
-  </section>
 
+<div class="grid">
   <section class="card">
-    <h2>Status</h2>
-    <div class="state"><span id="phase">idle</span><span id="armed" class="off">DISARMED</span>
-      <span id="sim" class="chip" hidden>SIM</span></div>
+    <div class="card-h"><span class="label">Command</span><span class="tag" id="simtag" hidden>SIM</span></div>
+    <div class="state-line"><span id="phase">IDLE</span><span id="armed" class="off">DISARMED</span></div>
     <div id="reason"></div>
-    <div class="steps" id="steps"></div>
-    <div class="nums">
-      <div class="num"><small>time</small><b id="n-t">–</b></div>
-      <div class="num"><small>depth / target (m)</small><b id="n-d">–</b></div>
-      <div class="num"><small>heading / set (deg)</small><b id="n-h">–</b></div>
-      <div class="num"><small>in state (s)</small><b id="n-s">–</b></div>
-      <div class="num"><small>roll / pitch</small><b id="n-rp">–</b></div>
-      <div class="num"><small>mode · fwd</small><b id="n-m">–</b></div>
-      <div class="num"><small>pressure (hPa)</small><b id="n-p">–</b></div>
-      <div class="num"><small>surface zero (hPa)</small><b id="n-p0">–</b></div>
-      <div class="num"><small>vertical cmd (+ down)</small><b id="n-v">–</b></div>
+    <ol class="track" id="track"></ol>
+    <div class="btns">
+      <button id="run"><span class="btn-title">RUN</span><small>zero depth · countdown · arm</small></button>
+      <button id="simrun"><span class="btn-title">SIM</span><small>simulator, nothing arms</small></button>
+      <button id="thrust"><span class="btn-title">THRUST</span><small>full down 5 s · PWM</small></button>
+      <button id="checkbar" style="grid-column:1/-1"><span class="btn-title">CHECK BAR30</span><small>live pressure for 60 s</small></button>
+      <button id="kill">KILL<small>button or Esc</small></button>
     </div>
+    <p class="note">RUN zeroes the depth straight away: vehicle floating at the surface, Bar30 just under water.
+      KILL only works while this page reaches the Pi. In the water, the mechanical kill switch is the kill.</p>
   </section>
 
-  <section class="card span2">
-    <h2>Mission values</h2>
-    <form id="form" autocomplete="off"><fieldset id="fs"></fieldset>
-      <div class="formbar">
-        <button type="submit" id="save">Save</button>
-        <button type="button" id="reset" title="Delete config.local.toml: back to the values in config.toml">Reset to config.toml</button>
-        <span id="formmsg"></span>
+  <section class="card">
+    <div class="card-h"><span class="label">Instruments</span><span class="label mono" id="t-run">T+ --.-</span></div>
+    <div class="instruments">
+      <div class="compass-box">
+        <svg id="compass" viewBox="0 0 400 400" aria-label="heading">
+          <defs>
+            <radialGradient id="cg" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#0d2c42"/><stop offset="1" stop-color="#04111c"/></radialGradient>
+            <linearGradient id="sw" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3ee6ff" stop-opacity="0"/><stop offset="1" stop-color="#3ee6ff" stop-opacity=".22"/></linearGradient>
+          </defs>
+          <circle cx="200" cy="200" r="190" fill="url(#cg)" stroke="rgba(62,230,255,.35)"/>
+          <circle cx="200" cy="200" r="130" fill="none" stroke="rgba(62,230,255,.12)"/>
+          <circle cx="200" cy="200" r="70" fill="none" stroke="rgba(62,230,255,.12)"/>
+          <path class="sweep" d="M200 200 L200 12 A188 188 0 0 1 333 67 Z" fill="url(#sw)"/>
+          <g id="ring"></g>
+          <g id="sp" style="transition: transform .3s; transform-origin: 200px 200px"><path d="M200 16 l9 -12 h-18 z" fill="#ffb547"/></g>
+          <g id="needle" style="transition: transform .25s; transform-origin: 200px 200px">
+            <path d="M200 30 L212 200 L200 214 L188 200 Z" fill="#3ee6ff" opacity=".95"/>
+            <path d="M200 214 L210 200 L200 370 L190 200 Z" fill="#3ee6ff" opacity=".18"/>
+          </g>
+          <circle cx="200" cy="200" r="7" fill="#030a12" stroke="#3ee6ff" stroke-width="2"/>
+        </svg>
+        <div class="compass-read"><div><b class="mono" id="hdg">---°</b><span id="hdgsp">SET ---°</span></div></div>
       </div>
-    </form>
-    <p class="note">Saved values go to config.local.toml on the Pi and override config.toml (also for
-      run_mission.py and bench_test.py in a terminal). Orange = differs from config.toml.</p>
+      <div class="gauge">
+        <div class="water" id="water"></div>
+        <div id="ticks"></div>
+        <div class="tgt" id="tgt"><span>TGT</span></div>
+        <div class="max" id="maxz"><span>MAX</span></div>
+        <div class="read"><span class="label">depth m</span><b id="dep">-.--</b></div>
+      </div>
+    </div>
+    <div class="readouts">
+      <div class="ro"><span class="label">in state</span><b id="r-s">–</b></div>
+      <div class="ro"><span class="label">roll / pitch</span><b id="r-rp">–</b></div>
+      <div class="ro"><span class="label">mode · fwd</span><b id="r-m">–</b></div>
+      <div class="ro"><span class="label">vert cmd ↓</span><b id="r-v">–</b></div>
+      <div class="ro"><span class="label">pressure hPa</span><b id="r-p">–</b></div>
+      <div class="ro"><span class="label">surface zero</span><b id="r-p0">–</b></div>
+      <div class="ro"><span class="label">depth set</span><b id="r-dt">–</b></div>
+      <div class="ro"><span class="label">temp · model</span><b id="r-x">–</b></div>
+    </div>
+    <div class="card-h" style="margin:16px 0 10px"><span class="label">Thrusters · PWM out 3–10</span><span class="label" style="color:var(--sonar)">7–10 vertical</span></div>
+    <div class="thrusters" id="thr"></div>
   </section>
 
-  <section class="card span2">
-    <h2>Output</h2>
-    <pre id="log"></pre>
-    <p class="note" id="logs"></p>
-  </section>
-</main>
+  <div class="stack side">
+    <section class="card">
+      <div class="card-h"><span class="label">MAVLink over TCP</span></div>
+      <label class="switch"><input type="checkbox" id="fw"><span class="knob"></span>
+        <span><b>Forward Pixhawk to TCP 5760</b><br><span class="note" style="margin:0">for QGC on your laptop</span></span></label>
+      <div class="fw-info" id="fwinfo"></div>
+    </section>
+    <section class="card">
+      <div class="card-h"><span class="label">Run logs · saved on the Pi</span>
+        <label class="switch sm" title="While this page reaches the Pi, every new finished run downloads to this computer automatically.">
+          <input type="checkbox" id="autodl"><span class="knob"></span><span class="label">auto-download</span></label></div>
+      <div class="logs" id="logs"></div>
+      <p class="note" id="dlnote"></p>
+    </section>
+  </div>
+</div>
+
+<section class="card" style="margin-top:16px">
+  <div class="card-h"><span class="label">Mission values</span><span class="label" id="loc"></span></div>
+  <div class="tabs" id="tabs"></div>
+  <form id="form" autocomplete="off"><fieldset id="fs"></fieldset>
+    <div class="formbar">
+      <button type="submit" id="save"><span class="btn-title">SAVE</span></button>
+      <button type="button" id="reset"><span class="btn-title">RESET</span><small>back to config.toml</small></button>
+      <span id="formmsg"></span>
+    </div>
+  </form>
+  <p class="note">Saved values live in config.local.toml on the Pi and override config.toml, also for run_mission.py and
+    bench_test.py in a terminal. Amber = differs from config.toml. RUN saves them too.</p>
+</section>
+
+<section class="card" style="margin-top:16px">
+  <div class="card-h"><span class="label">Console</span><span class="label" id="logdir"></span></div>
+  <pre id="log"></pre>
+</section>
+</div>
+<div class="dock"><button id="kill2">KILL</button></div>
+
 <script>
 const STEPS = ["COUNTDOWN", "ARM", "DESCEND", "FORWARD1", "STOP1", "TURN", "FORWARD2", "STOP2", "DONE"];
 const $ = (id) => document.getElementById(id);
-let running = false, dirty = false, armTimer = null, lastLogLen = -1, lastLogEnd = "";
+let running = false, lastLogKey = "", params = null, tab = 0, firstLogs = true;
+let depthTarget = 0.45, depthMax = 1.0;
+
+for (let i = 0; i < 14; i++) {
+  const b = document.createElement("i"), s = 3 + Math.random() * 7;
+  Object.assign(b.style, { left: Math.random() * 100 + "%", width: s + "px", height: s + "px",
+    animationDuration: 14 + Math.random() * 18 + "s", animationDelay: -Math.random() * 30 + "s" });
+  b.style.setProperty("--dx", (Math.random() * 60 - 30) + "px");
+  $("bubbles").append(b);
+}
+(function ring() {
+  let h = "";
+  for (let d = 0; d < 360; d += 5) {
+    const long = d % 30 === 0, r1 = long ? 166 : 176, a = (d - 90) * Math.PI / 180;
+    h += `<line x1="${200 + r1 * Math.cos(a)}" y1="${200 + r1 * Math.sin(a)}" x2="${200 + 186 * Math.cos(a)}" y2="${200 + 186 * Math.sin(a)}" stroke="rgba(62,230,255,${long ? .7 : .3})" stroke-width="${long ? 2 : 1}"/>`;
+    if (long) {
+      const lab = { 0: "N", 90: "E", 180: "S", 270: "W" }[d] || d;
+      h += `<text x="${200 + 148 * Math.cos(a)}" y="${200 + 148 * Math.sin(a) + 4}" text-anchor="middle" font-family="ui-monospace,monospace" font-size="${typeof lab === "string" ? 15 : 10}" font-weight="700" fill="${lab === "N" ? "#ff6b79" : "rgba(217,243,255,.7)"}">${lab}</text>`;
+    }
+  }
+  $("ring").innerHTML = h;
+})();
+const tick = () => { $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false }); };
+tick(); setInterval(tick, 1000);
 
 async function api(path, body) {
-  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" },
-                                          body: JSON.stringify(body) };
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const r = await fetch(path, opt);
   const j = await r.json().catch(() => ({ error: "bad reply" }));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-
-function fmt(v, n) { return v === null || v === undefined ? "–" : Number(v).toFixed(n); }
-
-function renderParams(p) {
-  const fs = $("fs");
-  fs.innerHTML = "";
-  p.groups.forEach((g, i) => {
-    const d = document.createElement("details");
-    if (i === 0) d.open = true;
-    d.innerHTML = `<summary>${g.name}</summary>`;
-    const grid = document.createElement("div");
-    grid.className = "grid";
-    for (const q of g.params) {
-      const lab = document.createElement("label");
-      let input;
-      if (q.choices) {
-        input = document.createElement("select");
-        for (const c of q.choices) input.add(new Option(c, c));
-      } else {
-        input = document.createElement("input");
-        input.type = "number"; input.step = "any"; input.inputMode = "decimal";
-      }
-      input.name = q.id; input.value = q.value; input.dataset.base = q.base;
-      const mark = () => {
-        const changed = String(input.value) !== String(q.base) && Number(input.value) !== Number(q.base);
-        input.classList.toggle("changed", changed);
-        lab.querySelector(".base").textContent = changed ? `config.toml: ${q.base}` : "";
-      };
-      input.addEventListener("input", () => { dirty = true; mark(); $("formmsg").textContent = "unsaved changes"; $("formmsg").className = ""; });
-      lab.innerHTML = `<span>${q.label}</span><span class="row"></span><span class="base"></span>`;
-      lab.querySelector(".row").append(input);
-      const u = document.createElement("span"); u.className = "unit"; u.textContent = q.unit;
-      lab.querySelector(".row").append(u);
-      grid.append(lab);
-      mark();
-    }
-    d.append(grid);
-    fs.append(d);
-  });
-  if (p.error) msg(p.error, true);
-}
-
-function values() {
-  const out = {};
-  for (const el of $("form").elements) if (el.name) out[el.name] = el.value;
-  return out;
-}
-
+const fmt = (v, n) => (v === null || v === undefined || Number.isNaN(v)) ? "–" : Number(v).toFixed(n);
+const deg3 = (v) => String(((Math.round(v) % 360) + 360) % 360).padStart(3, "0") + "°";
 function msg(t, err) { $("formmsg").textContent = t; $("formmsg").className = err ? "err" : "ok"; }
 
-async function loadParams() {
-  try { renderParams(await api("/api/params")); dirty = false; }
-  catch (e) { msg(e.message, true); }
+/* ---------- mission values ---------- */
+function renderParams(p) {
+  params = p;
+  const fs = $("fs"); fs.innerHTML = "";
+  p.groups.forEach((g, gi) => {
+    const pane = document.createElement("div");
+    pane.className = "fields"; pane.dataset.g = gi; pane.hidden = gi !== tab;
+    for (const q of g.params) {
+      const f = document.createElement("label"); f.className = "field";
+      let input;
+      if (q.choices) { input = document.createElement("select"); for (const c of q.choices) input.add(new Option(c, c)); }
+      else { input = document.createElement("input"); input.type = "number"; input.step = "any"; input.inputMode = "decimal"; }
+      input.name = q.id; input.value = q.value;
+      f.innerHTML = `<span class="fl"></span><span class="row"></span><span class="base"></span>`;
+      f.querySelector(".fl").textContent = q.label;
+      const u = document.createElement("span"); u.className = "unit"; u.textContent = q.unit;
+      f.querySelector(".row").append(input, u);
+      const mark = () => {
+        const ch = String(input.value) !== String(q.base) && Number(input.value) !== Number(q.base);
+        input.classList.toggle("changed", ch);
+        f.querySelector(".base").textContent = ch ? `config.toml: ${q.base}` : "";
+      };
+      input.addEventListener("input", () => { mark(); renderTabs(); msg("unsaved changes"); $("formmsg").className = ""; readLimits(); });
+      mark(); pane.append(f);
+    }
+    fs.append(pane);
+  });
+  renderTabs(); readLimits();
+  $("loc").textContent = p.has_local ? "panel values active" : "config.toml values";
+  if (p.error) msg(p.error, true);
 }
-
+function renderTabs() {
+  if (!params) return;
+  $("tabs").innerHTML = "";
+  params.groups.forEach((g, gi) => {
+    const n = document.querySelectorAll(`.fields[data-g="${gi}"] .changed`).length;
+    const b = document.createElement("button"); b.type = "button"; b.className = gi === tab ? "on" : "";
+    b.textContent = g.name;
+    if (n) { const c = document.createElement("span"); c.className = "n"; c.textContent = n; b.append(c); }
+    b.onclick = () => { tab = gi; document.querySelectorAll(".fields").forEach(x => x.hidden = +x.dataset.g !== tab); renderTabs(); };
+    $("tabs").append(b);
+  });
+}
+function values() { const o = {}; for (const el of $("form").elements) if (el.name) o[el.name] = el.value; return o; }
+function readLimits() {
+  const v = values();
+  if (v["depth.target_m"] !== undefined) depthTarget = Number(v["depth.target_m"]);
+  if (v["safety.max_depth_m"] !== undefined) depthMax = Number(v["safety.max_depth_m"]);
+  drawGauge();
+}
+async function loadParams() { try { renderParams(await api("/api/params")); } catch (e) { msg(e.message, true); } }
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  try { renderParams((await api("/api/params", { values: values() })).params); dirty = false; msg("saved"); }
-  catch (err) { msg(err.message, true); }
+  try { renderParams((await api("/api/params", { values: values() })).params); msg("saved"); } catch (err) { msg(err.message, true); }
 });
 $("reset").onclick = async () => {
-  try { renderParams((await api("/api/params/reset", {})).params); dirty = false; msg("back to config.toml"); }
-  catch (err) { msg(err.message, true); }
+  try { renderParams((await api("/api/params/reset", {})).params); msg("back to config.toml"); } catch (err) { msg(err.message, true); }
 };
 
-async function start(sim) {
-  try {
-    await api("/api/run", { sim, values: values() });
-    dirty = false; msg(sim ? "sim run started" : "run started");
-    lastLogLen = -1;
-  } catch (err) { msg(err.message, true); }
+/* ---------- actions ---------- */
+function twoStep(btn, confirmHtml, go) {
+  const html = btn.innerHTML;
+  btn.onclick = () => {
+    if (btn.classList.contains("confirm")) { btn.classList.remove("confirm"); btn.innerHTML = html; go(); return; }
+    btn.classList.add("confirm"); btn.innerHTML = confirmHtml;
+    setTimeout(() => { if (btn.classList.contains("confirm")) { btn.classList.remove("confirm"); btn.innerHTML = html; } }, 4000);
+  };
+}
+async function start(path, body, note) {
+  try { await api(path, Object.assign({ values: values() }, body)); msg(note); lastLogKey = ""; } catch (err) { msg(err.message, true); }
   poll();
 }
-$("run").onclick = () => {
-  if (running) return;
-  const b = $("run");
-  if (!b.classList.contains("confirm")) {
-    b.classList.add("confirm"); b.textContent = "CONFIRM: vehicle at surface?";
-    armTimer = setTimeout(() => { b.classList.remove("confirm"); b.textContent = "RUN"; }, 4000);
-    return;
-  }
-  clearTimeout(armTimer); b.classList.remove("confirm"); b.textContent = "RUN";
-  start(false);
-};
-$("simrun").onclick = () => start(true);
-$("thrust").onclick = async () => {
-  const b = $("thrust");
-  if (!b.classList.contains("confirm")) {
-    b.classList.add("confirm"); b.innerHTML = "CONFIRM: in water, at surface?";
-    setTimeout(() => { b.classList.remove("confirm"); b.innerHTML = "THRUST TEST<br><small>full down 5 s, shows PWM</small>"; }, 4000);
-    return;
-  }
-  b.classList.remove("confirm"); b.innerHTML = "THRUST TEST<br><small>full down 5 s, shows PWM</small>";
-  try { await api("/api/thrust_test", { values: values() }); dirty = false; msg("thrust test started"); lastLogLen = -1; }
-  catch (err) { msg(err.message, true); }
-  poll();
-};
-$("checkbar").onclick = async () => {
-  try { await api("/api/check_bar30", { values: values() }); dirty = false; msg("Bar30 check started"); lastLogLen = -1; }
-  catch (err) { msg(err.message, true); }
-  poll();
-};
-
-async function kill() {
-  try { await api("/api/kill", {}); } catch (err) { alertBanner(true); }
-  poll();
-}
-$("kill").onclick = kill;
+twoStep($("run"), '<span class="btn-title">CONFIRM</span><small>vehicle at the surface? press again</small>',
+  () => start("/api/run", { sim: false }, "run started"));
+twoStep($("thrust"), '<span class="btn-title">CONFIRM</span><small>in water? press again</small>',
+  () => start("/api/thrust_test", {}, "thrust test started"));
+$("simrun").onclick = () => start("/api/run", { sim: true }, "sim run started");
+$("checkbar").onclick = () => start("/api/check_bar30", {}, "Bar30 check started");
+async function kill() { try { await api("/api/kill", {}); } catch (e) { $("banner").style.display = "block"; } poll(); }
+$("kill").onclick = kill; $("kill2").onclick = kill;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") kill(); });
+$("fw").onchange = async (e) => { try { await api("/api/forwarding", { on: e.target.checked }); } catch (err) { msg(err.message, true); } poll(); };
 
-function alertBanner(on) { $("banner").style.display = on ? "block" : "none"; }
-
-function chip(id, text, ok) {
-  const c = $(id); c.textContent = text;
-  c.className = "chip " + (ok === true ? "ok" : ok === false ? "bad" : "");
+/* auto-download: runs saved on the Pi come to this computer when the link is back */
+const seen = new Set(JSON.parse(localStorage.getItem("bs_seen") || "[]"));
+$("autodl").checked = localStorage.getItem("bs_autodl") !== "0";
+$("autodl").onchange = (e) => localStorage.setItem("bs_autodl", e.target.checked ? "1" : "0");
+function markSeen(n) { seen.add(n); localStorage.setItem("bs_seen", JSON.stringify([...seen].slice(-300))); }
+function download(name) {
+  const a = document.createElement("a"); a.href = `/logs/${name}.zip`; a.download = `bengalsub_${name}.zip`;
+  document.body.append(a); a.click(); a.remove(); markSeen(name);
 }
 
-function renderState(s) {
-  const r = s.run, st = r.status || {}, hw = s.hardware;
-  running = r.running;
-  chip("c-conn", "panel connected", true);
-  chip("c-px", `Pixhawk ${hw.pixhawk}${hw.pixhawk_ok === false ? " missing" : ""}`, hw.pixhawk_ok);
-  if (hw.bar30) chip("c-bar", `Bar30 ${hw.bar30}${hw.bar30_ok ? "" : " missing"}`, hw.bar30_ok);
-  else $("c-bar").hidden = true;
-  $("c-kf").hidden = !hw.kill_file_present;
+/* ---------- rendering ---------- */
+function link(id, text, ok) {
+  const c = $(id); c.className = "link " + (ok === true ? "ok" : ok === false ? "bad" : ok === "warn" ? "warn" : "");
+  c.lastElementChild.textContent = text;
+}
+function drawGauge(depth) {
+  const max = Math.max(depthMax * 1.15, 0.3), pct = (d) => Math.max(0, Math.min(100, d / max * 100));
+  $("tgt").style.top = pct(depthTarget) + "%"; $("tgt").hidden = !(depthTarget > 0);
+  $("maxz").style.top = pct(depthMax) + "%";
+  if (depth !== undefined) $("water").style.height = (depth === null ? 0 : pct(depth)) + "%";
+  let t = ""; for (let d = 0.25; d < max; d += 0.25) t += `<div class="tick" style="top:${pct(d)}%">${d.toFixed(2)}</div>`;
+  $("ticks").innerHTML = t;
+}
+function drawThrusters(pwm) {
+  $("thr").innerHTML = (pwm || Array(8).fill(null)).map((p, i) => {
+    const d = p ? (p - 1500) / 400 : 0, h = Math.min(50, Math.abs(d) * 50);
+    return `<div class="th ${i >= 4 ? "v" : ""}"><div class="bar"><div class="fill ${d >= 0 ? "up" : "down"}" style="height:${h}%"></div></div>
+      <div class="lbl">OUT ${i + 3}</div><div class="pw">${p || "––––"}</div></div>`;
+  }).join("");
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
-  $("run").disabled = running; $("simrun").disabled = running; $("checkbar").disabled = running; $("thrust").disabled = running;
-  $("save").disabled = running; $("reset").disabled = running; $("fs").disabled = running;
+function render(s) {
+  const r = s.run, st = r.status || {}, hw = s.hardware, fw = s.forwarding;
+  running = r.running;
+  $("banner").style.display = "none";
+  link("l-panel", "PANEL", true);
+  link("l-px", "PIXHAWK " + hw.pixhawk.replace("/dev/", ""), hw.pixhawk_ok);
+  if (hw.bar30) link("l-bar", "BAR30 " + hw.bar30.replace("/dev/", ""), hw.bar30_ok); else $("l-bar").hidden = true;
+  link("l-fw", fw.running ? "TCP 5760 ON" : fw.paused && fw.enabled ? "TCP PAUSED" : "TCP OFF",
+       fw.running ? true : (fw.error && fw.enabled ? "warn" : null));
+  $("l-kf").hidden = !hw.kill_file_present;
+  for (const id of ["run", "simrun", "thrust", "checkbar", "save", "reset"]) $(id).disabled = running;
+  $("fs").disabled = running;
 
   let phase = "idle";
-  if (running) phase = st.phase === "running" ? st.state : (st.phase || "starting");
-  else if (r.started && r.kind === "bar30") phase = "Bar30 check ended";
-  else if (r.started && r.kind === "thrust") phase = "thrust test " + (st.state || "ended");
-  else if (r.started) phase = st.state || (r.exit_code === 0 ? "DONE" : "stopped");
-  $("phase").textContent = phase;
-  $("sim").hidden = !(r.started && r.sim && r.kind !== "bar30");
+  if (running) phase = st.phase === "running" ? st.state : (r.kind === "thrust" && st.state ? st.state : st.phase || "starting");
+  else if (r.started && r.kind === "bar30") phase = "bar30 check ended";
+  else if (r.started && r.kind === "thrust") phase = "thrust " + (st.state || "ended");
+  else if (r.started) phase = st.state || (r.exit_code === 0 ? "done" : "stopped");
+  $("phase").textContent = phase; $("phase").className = /ABORT/i.test(phase) ? "abort" : "";
+  $("simtag").hidden = !(r.started && r.sim && r.kind !== "bar30");
   const armed = !!st.armed && running;
-  $("armed").textContent = armed ? "ARMED" : "DISARMED";
-  $("armed").className = armed ? "on" : "off";
+  $("armed").textContent = armed ? "ARMED" : "DISARMED"; $("armed").className = armed ? "on" : "off";
   let reason = st.reason || "";
-  if (!running && r.started && !st.state && r.exit_code && r.kind === "mission") reason = `run exited (code ${r.exit_code}) before the mission started: see output`;
+  if (!running && r.started && !st.state && r.exit_code && r.kind === "mission") reason = `run exited (code ${r.exit_code}) before the mission started: see the console`;
   $("reason").textContent = reason;
+  const isMission = r.kind === "mission" || !r.kind;
+  const idx = isMission ? STEPS.indexOf(st.state) : -1, ab = isMission && st.state === "ABORT";
+  $("track").innerHTML = STEPS.map((n, i) => {
+    const c = ab ? "" : i < idx ? "done" : i === idx ? "now" : "";
+    return `<li class="${c}">${n}${i === idx && st.in_state !== undefined ? `<span class="t">${fmt(st.in_state, 1)}s</span>` : ""}</li>`;
+  }).join("") + (ab ? `<li class="abort">ABORT</li>` : "");
+  $("t-run").textContent = st.t !== undefined && isMission ? `T+ ${fmt(st.t, 1)}s` : "T+ --.-";
 
-  const idx = STEPS.indexOf(st.state);
-  $("steps").innerHTML = STEPS.map((n, i) => {
-    let c = "";
-    if (st.state === "ABORT") c = "";
-    else if (i < idx) c = "done"; else if (i === idx) c = "now";
-    return `<span class="${c}">${n}</span>`;
-  }).join("") + (st.state === "ABORT" ? `<span class="abort">ABORT</span>` : "");
+  const h = st.heading, hasH = h !== undefined && h !== null;
+  $("hdg").textContent = hasH ? deg3(h) : "---°";
+  $("needle").style.transform = `rotate(${hasH ? h : 0}deg)`;
+  const hasSp = st.heading_sp !== undefined && st.heading_sp !== null;
+  $("sp").style.transform = `rotate(${hasSp ? st.heading_sp : 0}deg)`; $("sp").style.opacity = hasSp ? 1 : 0;
+  $("hdgsp").textContent = hasSp ? "SET " + deg3(st.heading_sp) : "SET ---°";
+  $("dep").textContent = fmt(st.depth, 2);
+  drawGauge(st.depth === undefined ? null : st.depth);
+  $("r-s").textContent = st.in_state === undefined ? "–" : fmt(st.in_state, 1) + "s";
+  $("r-rp").textContent = st.roll === undefined || st.roll === null ? "–" : `${fmt(st.roll, 0)}° ${fmt(st.pitch, 0)}°`;
+  $("r-m").textContent = st.mode ? `${st.mode.slice(0, 5)} ${fmt(st.fwd, 2)}` : "–";
+  $("r-v").textContent = fmt(st.vert, 2);
+  $("r-p").textContent = fmt(st.pressure, 1);
+  $("r-p0").textContent = fmt(st.surface, 1);
+  $("r-dt").textContent = st.depth_sp !== undefined ? fmt(st.depth_sp, 2) : (depthTarget > 0 ? fmt(depthTarget, 2) : "surface");
+  $("r-x").textContent = st.temp !== undefined ? `${fmt(st.temp, 1)}° ${(st.model || "").toUpperCase()}` : "–";
+  drawThrusters(st.pwm);
 
-  $("n-t").textContent = st.t === undefined ? "–" : fmt(st.t, 1);
-  $("n-d").textContent = `${fmt(st.depth, 2)} / ${fmt(st.depth_sp, 2)}`;
-  $("n-h").textContent = `${fmt(st.heading, 0)} / ${fmt(st.heading_sp, 0)}`;
-  $("n-s").textContent = fmt(st.in_state, 1);
-  $("n-rp").textContent = `${fmt(st.roll, 0)} / ${fmt(st.pitch, 0)}`;
-  $("n-m").textContent = st.mode ? `${st.mode} · ${fmt(st.fwd, 2)}` : "–";
-  $("n-p").textContent = fmt(st.pressure, 1);
-  $("n-p0").textContent = fmt(st.surface, 1);
-  $("n-v").textContent = fmt(st.vert, 2);
-  // thruster PWM, outputs 3-10 (motors 1-8); 7-10 are the vertical ones
-  $("pwm").innerHTML = (st.pwm || [0,0,0,0,0,0,0,0]).map((p, i) =>
-    `<div class="${i >= 4 ? "v" : ""}">out ${i + 3}<b>${p || "–"}</b></div>`).join("");
+  if (document.activeElement !== $("fw")) $("fw").checked = fw.enabled;
+  const ip = (s.addresses && s.addresses[0]) || "&lt;pi-address&gt;";
+  $("fwinfo").innerHTML = (fw.running ? `● forwarding <code>${esc(fw.device)}</code><br>QGC › Application Settings › Comm Links › TCP<br>host <code>${ip}</code> port <code>${fw.port}</code>`
+    : fw.enabled && fw.paused ? "paused while a run uses the Pixhawk; comes back by itself"
+    : fw.enabled ? "starting…" : "off. Turn on to watch the Pixhawk in QGC from your laptop.")
+    + (fw.error && fw.enabled ? `<br><span class="err">${esc(fw.error)}</span>` : "")
+    + "<br>Stays on across panel restarts and reboots.";
 
-  const log = $("log"), end = r.log.length ? r.log[r.log.length - 1] : "";
-  if (r.log.length !== lastLogLen || end !== lastLogEnd) {
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    log.textContent = r.log.join("\n");
-    if (atBottom || lastLogLen === -1) log.scrollTop = log.scrollHeight;
-    lastLogLen = r.log.length; lastLogEnd = end;
+  if (firstLogs) { for (const l of s.logs) if (l.complete) markSeen(l.name); firstLogs = false; }
+  const auto = $("autodl").checked;
+  $("logs").innerHTML = s.logs.length ? s.logs.map(l => {
+    const live = !l.complete, res = live ? "LIVE" : (l.result || "none");
+    const fresh = !seen.has(l.name) && l.complete;
+    return `<div class="log ${fresh ? "new" : ""}"><span class="pill ${res}">${live ? "LIVE" : esc(l.result || "—")}</span>
+      <div><div class="nm">${esc(l.name)}</div><div class="sub">${(l.size / 1024).toFixed(0)} kB${l.reason ? " · " + esc(l.reason) : ""}</div></div>
+      ${live ? "<span></span>" : `<a href="/logs/${l.name}.zip" download data-n="${l.name}">ZIP</a>`}</div>`;
+  }).join("") : `<div class="note">No runs yet.</div>`;
+  for (const a of $("logs").querySelectorAll("a[data-n]")) a.addEventListener("click", () => markSeen(a.dataset.n));
+  if (auto) for (const l of s.logs) if (l.complete && !seen.has(l.name)) download(l.name);
+  $("dlnote").textContent = auto ? "Every run is saved on the Pi first. New ones download to this computer as soon as the Pi is reachable again (allow multiple downloads if the browser asks)."
+                                 : "Every run is saved on the Pi first. Auto-download is off: press ZIP.";
+
+  const key = r.log.length + "|" + (r.log[r.log.length - 1] || "");
+  if (key !== lastLogKey) {
+    const el = $("log"), atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    el.textContent = r.log.join("\n"); if (atBottom || !lastLogKey) el.scrollTop = el.scrollHeight; lastLogKey = key;
   }
-  $("logs").innerHTML = s.logs.length ? "Recent logs: " + s.logs.map(f => `<a href="/logs/${f}">${f}</a>`).join("") : "";
+  $("logdir").textContent = st.log_dir ? "logs/" + st.log_dir : "";
 }
 
-let polling = false;
+let busy = false;
 async function poll() {
-  if (polling) return;
-  polling = true;
+  if (busy) return; busy = true;
   try {
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2500);
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 2500);
     const r = await fetch("/api/state", { signal: ctl.signal }); clearTimeout(t);
-    renderState(await r.json()); alertBanner(false);
+    render(await r.json());
   } catch (e) {
-    alertBanner(true); chip("c-conn", "panel unreachable", false);
-  } finally { polling = false; }
+    $("banner").style.display = "block"; link("l-panel", "PANEL LOST", false);
+  } finally { busy = false; }
 }
-loadParams();
-poll();
-setInterval(poll, 500);
+drawGauge(); drawThrusters();
+loadParams(); poll(); setInterval(poll, 500);
 </script>
 </body>
 </html>
