@@ -51,6 +51,9 @@ this README assumes the default: Bar30 on the Pi, PIDs on the Pi.
 ```
 panel.py / panel.sh web panel (set values, RUN, KILL, live status) and its tmux launcher
 web/panel.html      the panel page
+joystick.py / .sh   manual joystick driving on port 8090 (surge, sway, yaw; no depth)
+web/joystick.html   the joystick page
+auv/portlock.py     lock so only one program at a time uses the Pixhawk USB port
 setup.sh            one-time Pi setup
 run_mission.py      operator flow: connect, zero depth, show plan, wait for "GO", run loop
 auv/bar30.py        Bar30 (MS5837-30BA) I2C driver + background reader thread
@@ -298,6 +301,33 @@ address, and shows the panel's console with the run output. Open
 `panel.sh restart` after a `git pull`, `panel.sh autostart` / `noautostart`
 to start it at boot. In the console, Ctrl-b d leaves it running. The panel has
 no password: anyone on the same network can open it.
+
+### Manual joystick driving (port 8090)
+```bash
+~/BengalSub_SAUVC/joystick.sh          # tmux session "auvjoy"; Ctrl-b d leaves it running
+~/BengalSub_SAUVC/joystick.sh sim      # try the page with a pretend vehicle, no Pixhawk
+~/BengalSub_SAUVC/joystick.sh stop     # disarms and gives the Pixhawk port back
+```
+Open `http://<pi-address>:8090`. **CONNECT** takes the Pixhawk port, **ARM**
+arms (sticks must be centred), **DISARM / KILL** disarms, **RELEASE** gives
+the port back to the 8080 panel. Drive with the on-screen sticks, the keyboard
+(W/S surge, A/D sway, Q/E or arrows yaw, Space disarm) or a gamepad on the
+laptop (left stick surge/sway, right stick yaw, B disarm). Power and yaw limit
+sliders scale the sticks (default 0.4). ArduSub mode STABILIZE or MANUAL.
+
+* **No depth here.** Vertical thrust is always neutral, the Bar30 is not read
+  and there is no depth limit, tilt abort or timeout. The vehicle stays where
+  its buoyancy puts it.
+* Still on: thrusters neutral if the page's 10 Hz commands stop for 0.5 s,
+  disarm after 1.5 s (Wi-Fi drop, tab hidden or closed); the kill file
+  (KILL in the 8080 panel also stops the joystick); the mechanical kill switch.
+  Only one browser drives at a time.
+* Both panels can run together. While the joystick holds the port, RUN and
+  THRUST TEST in the 8080 panel are refused and MAVLink forwarding waits; it
+  starts again by itself after RELEASE.
+* Gamepad not detected? Firefox (and maybe other browsers) only allow
+  gamepads on https or localhost. Use Chrome, or an SSH tunnel:
+  `ssh -L 8090:localhost:8090 <user>@<pi>` and open `http://localhost:8090`.
 
 ### Without the panel
 ```bash

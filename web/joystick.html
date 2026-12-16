@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#030a12">
+<title>BengalSub · Joystick</title>
+<style>
+/* BengalSub manual joystick. System fonts only: the pool has no internet. */
+:root {
+  --abyss: #030a12; --panel: rgba(9, 28, 44, .86);
+  --line: rgba(84, 214, 255, .16); --line-hi: rgba(84, 214, 255, .42);
+  --ink: #d9f3ff; --dim: #6f93ab; --faint: #3c5a70;
+  --sonar: #3ee6ff; --kelp: #4dffa6; --amber: #ffb547; --coral: #ff4d5e; --coral-hi: #ff6b79;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --r: 14px;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; min-height: 100%; }
+body { color: var(--ink); font: 14px/1.45 var(--sans); background: var(--abyss);
+  background-image: radial-gradient(1200px 600px at 15% -10%, rgba(62,230,255,.10), transparent 60%),
+    linear-gradient(180deg, #04101c 0%, #020810 100%); background-attachment: fixed; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 16px 40px; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.label { font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 0 12px; }
+.brand { margin-right: auto; }
+.brand h1 { margin: 0; font: 800 18px/1 var(--sans); letter-spacing: .22em; }
+.brand h1 span { color: var(--sonar); }
+.brand small { display: block; font: 600 10px/1.6 var(--mono); letter-spacing: .2em; color: var(--dim); margin-top: 3px; }
+.pills { display: flex; gap: 8px; flex-wrap: wrap; }
+.pill { display: flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line);
+  background: rgba(6,19,31,.7); font: 600 11px/1 var(--mono); letter-spacing: .06em; color: var(--dim); }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.pill.ok { color: var(--ink); } .pill.ok i { background: var(--kelp); box-shadow: 0 0 8px var(--kelp); }
+.pill.bad { color: var(--coral-hi); border-color: rgba(255,77,94,.4); } .pill.bad i { background: var(--coral); }
+.pill.warn { color: var(--amber); border-color: rgba(255,181,71,.4); } .pill.warn i { background: var(--amber); }
+#banner { display: none; position: sticky; top: 0; z-index: 20; margin: 0 -16px 12px; padding: 10px 16px;
+  font-weight: 700; letter-spacing: .04em; }
+#banner.armed { display: block; background: linear-gradient(90deg, #5a0d17, #8e1626); color: #fff; border-bottom: 1px solid var(--coral); }
+#banner.info { display: block; background: rgba(255,181,71,.12); color: var(--amber); border-bottom: 1px solid rgba(255,181,71,.4); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; }
+.grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 330px; align-items: start; }
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+button { font: 800 14px/1 var(--sans); letter-spacing: .12em; border-radius: 12px; padding: 16px 20px; cursor: pointer;
+  border: 1px solid var(--line-hi); background: rgba(62,230,255,.08); color: var(--ink); touch-action: manipulation; }
+button:disabled { opacity: .35; cursor: not-allowed; }
+button.go { background: linear-gradient(180deg, #11c27a, #0a8a56); border-color: var(--kelp); color: #001a0e; }
+button.kill { flex: 1 1 220px; background: linear-gradient(180deg, #ff4d5e, #c21a2c); border-color: var(--coral-hi); color: #fff;
+  font-size: 20px; padding: 18px 20px; box-shadow: 0 0 24px rgba(255,77,94,.3); }
+.sticks { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 560px) { .sticks { gap: 8px; } }
+.stick-card { text-align: center; }
+.pad { position: relative; width: 100%; max-width: 300px; aspect-ratio: 1; margin: 8px auto 6px; border-radius: 50%;
+  border: 2px solid var(--line-hi); touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  background: radial-gradient(circle, rgba(62,230,255,.10) 0 30%, rgba(62,230,255,.03) 31% 100%); }
+.pad.yaw { border-radius: 999px; aspect-ratio: 2.2; margin-top: calc(8px + 15%); margin-bottom: calc(6px + 15%); }
+.pad::before, .pad::after { content: ""; position: absolute; background: var(--line); }
+.pad::before { left: 50%; top: 8%; bottom: 8%; width: 1px; } .pad::after { top: 50%; left: 8%; right: 8%; height: 1px; }
+.pad.yaw::before { top: 15%; bottom: 15%; }
+.knob { position: absolute; left: 50%; top: 50%; width: 30%; aspect-ratio: 1; border-radius: 50%; z-index: 2;
+  transform: translate(-50%, -50%); background: radial-gradient(circle at 35% 30%, #7af0ff, #1590b0);
+  box-shadow: 0 0 22px rgba(62,230,255,.55); pointer-events: none; }
+.pad.yaw .knob { width: auto; height: 66%; }
+.pad.active { border-color: var(--sonar); }
+.axisrow { display: flex; justify-content: center; gap: 14px; font: 600 12px var(--mono); color: var(--dim); }
+.axisrow b { color: var(--ink); }
+.row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid rgba(84,214,255,.07); }
+.row:last-child { border-bottom: 0; }
+.row .v { font: 600 13px var(--mono); }
+.slider { margin: 10px 0; }
+.slider .top { display: flex; justify-content: space-between; }
+input[type=range] { width: 100%; accent-color: var(--sonar); }
+select { width: 100%; padding: 8px; border-radius: 8px; background: #06131f; color: var(--ink); border: 1px solid var(--line-hi); font: 600 13px var(--mono); }
+.bars { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; height: 90px; align-items: stretch; margin-top: 8px; }
+.bar { position: relative; background: rgba(62,230,255,.05); border-radius: 4px; overflow: hidden; }
+.bar span { position: absolute; left: 0; right: 0; background: var(--sonar); }
+.bar em { position: absolute; bottom: 2px; left: 0; right: 0; text-align: center; font: 600 9px var(--mono); color: var(--dim); font-style: normal; }
+.bar::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line-hi); }
+.compass { width: 130px; height: 130px; margin: 4px auto; display: block; }
+#log { font: 11.5px/1.5 var(--mono); color: var(--dim); max-height: 210px; overflow: auto; white-space: pre-wrap; margin: 0; }
+.help { color: var(--dim); font-size: 12.5px; }
+.help kbd { font: 600 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-hi); border-radius: 4px; color: var(--ink); }
+#msg { min-height: 20px; margin: -4px 0 10px; font-weight: 600; }
+#msg.err { color: var(--coral-hi); } #msg.ok { color: var(--kelp); }
+h3 { margin: 0 0 8px; }
+.stack > .card + .card { margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="banner"></div>
+  <header>
+    <div class="brand"><h1>BENGAL<span>SUB</span> · JOYSTICK</h1><small id="host">MANUAL · SURGE / SWAY / YAW · NO DEPTH</small></div>
+    <div class="pills">
+      <div class="pill" id="p-server"><i></i>PANEL</div>
+      <div class="pill" id="p-px"><i></i>PIXHAWK</div>
+      <div class="pill" id="p-arm"><i></i>DISARMED</div>
+      <div class="pill" id="p-pad"><i></i>GAMEPAD</div>
+    </div>
+  </header>
+
+  <div class="controls">
+    <button id="b-connect">CONNECT</button>
+    <button id="b-arm" class="go" disabled>ARM</button>
+    <button id="b-kill" class="kill">DISARM / KILL</button>
+  </div>
+  <div id="msg"></div>
+
+  <div class="grid">
+    <div class="stack">
+      <div class="sticks">
+        <div class="card stick-card">
+          <div class="label">Surge / Sway</div>
+          <div class="pad" id="pad-move"><div class="knob"></div></div>
+          <div class="axisrow"><span>SURGE <b id="v-surge">+0.00</b></span><span>SWAY <b id="v-sway">+0.00</b></span></div>
+        </div>
+        <div class="card stick-card">
+          <div class="label">Yaw</div>
+          <div class="pad yaw" id="pad-yaw"><div class="knob"></div></div>
+          <div class="axisrow"><span>YAW <b id="v-yaw">+0.00</b></span></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="label">Thruster outputs 3-10 (PWM from the Pixhawk)</div>
+        <div class="bars" id="bars"></div>
+      </div>
+      <div class="card">
+        <div class="label" style="margin-bottom:6px">Console</div>
+        <pre id="log"></pre>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <div class="label">Heading</div>
+        <svg class="compass" viewBox="-60 -60 120 120">
+          <circle r="54" fill="none" stroke="rgba(84,214,255,.3)" stroke-width="1.5"/>
+          <g id="rose" fill="#6f93ab" font-size="11" font-family="monospace" text-anchor="middle" font-weight="700">
+            <text y="-40" fill="#ff6b79">N</text><text x="44" y="4">E</text><text y="48">S</text><text x="-44" y="4">W</text>
+          </g>
+          <path d="M0,-30 L7,8 L0,3 L-7,8 Z" fill="#3ee6ff"/>
+          <text id="hdg" y="26" text-anchor="middle" fill="#d9f3ff" font-size="12" font-family="monospace" font-weight="700">---</text>
+        </svg>
+        <div class="row"><span>Mode</span><span class="v" id="t-mode">-</span></div>
+        <div class="row"><span>Yaw rate</span><span class="v" id="t-yr">-</span></div>
+        <div class="row"><span>Roll / pitch</span><span class="v" id="t-rp">-</span></div>
+        <div class="row"><span>Heartbeat age</span><span class="v" id="t-hb">-</span></div>
+        <div class="row"><span>Sent (x / y / r)</span><span class="v" id="t-out">-</span></div>
+        <div class="row"><span>Command link</span><span class="v" id="t-link">-</span></div>
+      </div>
+      <div class="card">
+        <div class="slider"><div class="top"><span class="label">Power limit (surge, sway)</span><span class="mono" id="g-v"></span></div>
+          <input type="range" id="gain" min="0.05" max="1" step="0.05" value="0.4"></div>
+        <div class="slider"><div class="top"><span class="label">Yaw limit</span><span class="mono" id="y-v"></span></div>
+          <input type="range" id="yaw_gain" min="0.05" max="1" step="0.05" value="0.4"></div>
+        <div class="label" style="margin:10px 0 6px">ArduSub mode</div>
+        <select id="mode">
+          <option value="STABILIZE">STABILIZE (levels roll/pitch, yaw = rate)</option>
+          <option value="MANUAL">MANUAL (raw thrust, no levelling)</option>
+        </select>
+      </div>
+      <div class="card help">
+        <h3 class="label">Controls</h3>
+        Drag the sticks (touch or mouse). Keyboard: <kbd>W</kbd><kbd>S</kbd> surge, <kbd>A</kbd><kbd>D</kbd> sway,
+        <kbd>Q</kbd><kbd>E</kbd> or <kbd>←</kbd><kbd>→</kbd> yaw, <kbd>Space</kbd> disarm.
+        Gamepad: left stick surge/sway, right stick yaw, <b>B</b> disarm.<br><br>
+        No depth control and no depth limit here: vertical thrust stays neutral.
+        Thrusters go neutral if commands stop for 0.5 s and the vehicle disarms after 1.5 s
+        (Wi-Fi drop, tab hidden). <span id="secure"></span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const driver = Math.random().toString(36).slice(2, 10);
+let st = {}, busy = false, lastOk = 0;
+
+// ---------------------------------------------------------------- inputs
+const touch = { surge: 0, sway: 0, yaw: 0 }, keys = new Set();
+let pad = { surge: 0, sway: 0, yaw: 0 }, padName = "";
+
+function makePad(el, onMove, yawOnly) {
+  const knob = el.querySelector(".knob");
+  let id = null;
+  const place = (nx, ny) => {
+    const w = el.clientWidth, h = el.clientHeight;
+    const rx = yawOnly ? (w - knob.offsetWidth) / 2 : w * 0.35, ry = yawOnly ? 0 : h * 0.35;
+    knob.style.left = (w / 2 + nx * rx) + "px"; knob.style.top = (h / 2 - ny * ry) + "px";
+  };
+  const move = e => {
+    const r = el.getBoundingClientRect();
+    const rx = yawOnly ? (r.width - knob.offsetWidth) / 2 : r.width * 0.35, ry = r.height * 0.35;
+    let nx = (e.clientX - r.left - r.width / 2) / rx, ny = yawOnly ? 0 : -(e.clientY - r.top - r.height / 2) / ry;
+    const m = Math.hypot(nx, ny); if (m > 1) { nx /= m; ny /= m; }
+    place(nx, ny); onMove(nx, ny);
+  };
+  el.addEventListener("pointerdown", e => { id = e.pointerId; el.setPointerCapture(id); el.classList.add("active"); move(e); });
+  el.addEventListener("pointermove", e => { if (e.pointerId === id) move(e); });
+  const end = e => { if (e.pointerId !== id) return; id = null; el.classList.remove("active"); place(0, 0); onMove(0, 0); };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  el.addEventListener("lostpointercapture", end);
+  return { place };
+}
+const padMove = makePad($("pad-move"), (x, y) => { touch.sway = x; touch.surge = y; });
+const padYaw = makePad($("pad-yaw"), x => { touch.yaw = x; }, true);
+
+const KEYMAP = { KeyW: "w", ArrowUp: "w", KeyS: "s", ArrowDown: "s", KeyA: "a", KeyD: "d",
+                 KeyQ: "q", ArrowLeft: "q", KeyE: "e", ArrowRight: "e" };
+addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+  if (e.code === "Space") { e.preventDefault(); kill("Space pressed"); return; }
+  if (KEYMAP[e.code]) { keys.add(KEYMAP[e.code]); e.preventDefault(); }
+});
+addEventListener("keyup", e => { if (KEYMAP[e.code]) keys.delete(KEYMAP[e.code]); });
+addEventListener("blur", () => keys.clear());
+
+const dz = v => Math.abs(v) < 0.08 ? 0 : Math.sign(v) * (Math.abs(v) - 0.08) / 0.92;
+let padB = false;
+function readGamepad() {
+  pad = { surge: 0, sway: 0, yaw: 0 }; padName = "";
+  if (!navigator.getGamepads) return;
+  let list; try { list = navigator.getGamepads(); } catch (e) { return; }
+  for (const g of list) {
+    if (!g || !g.connected) continue;
+    padName = g.id;
+    pad = { surge: -dz(g.axes[1] || 0), sway: dz(g.axes[0] || 0), yaw: dz(g.axes[2] || 0) };
+    const b = g.buttons[1] && g.buttons[1].pressed;
+    if (b && !padB) kill("gamepad B pressed");
+    padB = b;
+    break;
+  }
+}
+
+function sticks() {
+  readGamepad();
+  const k = { surge: (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0),
+              sway: (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0),
+              yaw: (keys.has("e") ? 1 : 0) - (keys.has("q") ? 1 : 0) };
+  const pick = a => [touch[a], pad[a], k[a]].reduce((m, v) => Math.abs(v) > Math.abs(m) ? v : m, 0);
+  return { surge: pick("surge"), sway: pick("sway"), yaw: pick("yaw") };
+}
+
+// ---------------------------------------------------------------- server
+async function api(path, body, timeoutMs = 20000) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(path, body === undefined ? { signal: ctl.signal, cache: "no-store" } :
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  } finally { clearTimeout(t); }
+}
+function say(text, ok) { const m = $("msg"); m.textContent = text || ""; m.className = ok ? "ok" : "err"; }
+
+let sending = false, cmdErr = "";
+async function sendCmd() {
+  const s = sticks();
+  $("v-surge").textContent = fmt(s.surge); $("v-sway").textContent = fmt(s.sway); $("v-yaw").textContent = fmt(s.yaw);
+  if (!touch.surge && !touch.sway && !touch.yaw) {  // show the gamepad / keys on the on-screen knobs too
+    padMove.place(s.sway, s.surge); padYaw.place(s.yaw, 0);
+  }
+  if (sending || document.hidden) return;
+  sending = true;
+  try {
+    await api("/api/cmd", { surge: s.surge, sway: s.sway, yaw: s.yaw, driver }, 1500);
+    lastOk = performance.now();
+    if (cmdErr) { cmdErr = ""; say(""); }
+  } catch (e) {
+    if (String(e.message).includes("another browser")) { cmdErr = e.message; say(e.message); }
+  } finally { sending = false; }
+}
+setInterval(sendCmd, 100);   // 10 Hz; the Pi disarms if these stop for 1.5 s
+
+async function kill(reason) {
+  try { await api("/api/kill", { reason: reason || "DISARM pressed" }, 6000); say("disarmed", true); }
+  catch (e) { say("DISARM failed: " + e.message + ". Use the kill switch!"); }
+  poll();
+}
+// Leaving the page: disarm straight away rather than waiting for the timeout.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && st.armed) navigator.sendBeacon("/api/kill", new Blob([JSON.stringify({ reason: "page hidden" })], { type: "application/json" }));
+});
+addEventListener("pagehide", () => { if (st.armed) navigator.sendBeacon("/api/kill", new Blob([JSON.stringify({ reason: "page closed" })], { type: "application/json" })); });
+
+async function press(btn, path, text) {
+  if (busy) return;
+  busy = true; btn.disabled = true; say(text + " ...", true);
+  try { const j = await api(path, {}); say(j.result || "ok", true); }
+  catch (e) { say(e.message); }
+  finally { busy = false; btn.disabled = false; poll(); }
+}
+$("b-connect").onclick = () => st.connected ? press($("b-connect"), "/api/release", "releasing")
+                                            : press($("b-connect"), "/api/connect", "connecting (about 4 s)");
+$("b-arm").onclick = () => press($("b-arm"), "/api/arm", "arming");
+$("b-kill").onclick = () => kill("DISARM pressed");
+
+let settingsTimer = null;
+function pushSettings(extra) {
+  clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(async () => {
+    try { await api("/api/settings", Object.assign({ gain: +$("gain").value, yaw_gain: +$("yaw_gain").value }, extra || {})); }
+    catch (e) { say(e.message); }
+  }, 120);
+}
+for (const id of ["gain", "yaw_gain"]) $(id).addEventListener("input", () => { showGains(); pushSettings(); });
+$("mode").addEventListener("change", () => pushSettings({ flight_mode: $("mode").value }));
+function showGains() { $("g-v").textContent = (+$("gain").value).toFixed(2); $("y-v").textContent = (+$("yaw_gain").value).toFixed(2); }
+
+// ---------------------------------------------------------------- status
+const fmt = v => (v >= 0 ? "+" : "") + v.toFixed(2);
+function pill(id, cls, text) { const p = $(id); p.className = "pill " + cls; p.lastChild.textContent = text; }
+const bars = $("bars");
+for (let i = 3; i <= 10; i++) bars.insertAdjacentHTML("beforeend", `<div class="bar"><span></span><em>${i}</em></div>`);
+let firstState = true;
+
+async function poll() {
+  try { st = await api("/api/state", undefined, 2000); }
+  catch (e) { pill("p-server", "bad", "PANEL OFFLINE"); st.armed = false; return; }
+  pill("p-server", "ok", "PANEL" + (st.sim ? " · SIM" : ""));
+  $("host").textContent = (st.host || "") + " · MANUAL · SURGE / SWAY / YAW · NO DEPTH";
+  if (firstState) {
+    firstState = false;
+    $("gain").value = st.gain; $("yaw_gain").value = st.yaw_gain; $("mode").value = st.flight_mode; showGains();
+  }
+  $("b-connect").textContent = st.connected ? "RELEASE" : "CONNECT";
+  $("b-arm").disabled = busy || !st.connected || st.armed;
+  if (!st.connected) {
+    pill("p-px", st.port_holder ? "warn" : "", st.port_holder ? "PORT BUSY" : "NOT CONNECTED");
+    pill("p-arm", "", "DISARMED");
+  } else {
+    const hbOk = st.hb_age != null && st.hb_age < 3;
+    pill("p-px", hbOk ? "ok" : "bad", hbOk ? "PIXHAWK" : "NO HEARTBEAT");
+    pill("p-arm", st.armed ? "bad" : "ok", st.armed ? "ARMED" : "DISARMED");
+  }
+  const b = $("banner");
+  if (st.armed) { b.className = "armed"; b.textContent = "ARMED · MANUAL JOYSTICK · DEPTH SAFETY OFF" + (st.note ? " · " + st.note : ""); }
+  else if (!st.connected && st.port_holder) { b.className = "info"; b.textContent = "Pixhawk port in use by " + st.port_holder; }
+  else if (st.kill_file) { b.className = "info"; b.textContent = "Kill file present: ARM removes it"; }
+  else b.className = "";
+  $("t-mode").textContent = st.connected ? `${st.mode} (want ${st.flight_mode})` : st.flight_mode;
+  $("t-yr").textContent = st.yaw_rate != null ? st.yaw_rate.toFixed(1) + " °/s" : "-";
+  $("t-rp").textContent = st.roll != null ? `${st.roll.toFixed(1)}° / ${st.pitch.toFixed(1)}°` : "-";
+  $("t-hb").textContent = st.hb_age != null ? st.hb_age.toFixed(1) + " s" : "-";
+  $("t-out").textContent = st.out ? st.out.map(fmt).join(" / ") : "-";
+  $("t-link").textContent = st.cmd_age == null ? "-" : st.cmd_age < 0.5 ? "OK" : `stale ${st.cmd_age.toFixed(1)} s`;
+  if (st.heading != null) {
+    $("hdg").textContent = st.heading.toFixed(0).padStart(3, "0") + "°";
+    $("rose").setAttribute("transform", `rotate(${-st.heading})`);
+  } else $("hdg").textContent = "---";
+  const sv = st.servo || [];
+  [...bars.children].forEach((el, i) => {
+    const pwm = sv[i] || 0, s = el.firstChild;
+    if (!pwm) { s.style.height = "0"; return; }
+    const f = Math.max(-1, Math.min(1, (pwm - 1500) / 400));
+    s.style.top = f >= 0 ? (50 - 50 * f) + "%" : "50%"; s.style.height = (50 * Math.abs(f)) + "%";
+    s.style.background = f >= 0 ? "var(--sonar)" : "var(--amber)"; el.title = pwm + " us";
+  });
+  const log = $("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = (st.log || []).join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+setInterval(poll, 250);
+poll();
+
+setInterval(() => {
+  if (padName) pill("p-pad", "ok", "GAMEPAD"); else pill("p-pad", "", "NO GAMEPAD");
+  $("p-pad").title = padName;
+}, 500);
+if (!window.isSecureContext)
+  $("secure").textContent = "Gamepad not showing up? Some browsers only allow gamepads on https or localhost: " +
+    "open this page through an SSH tunnel (ssh -L 8090:localhost:8090 user@pi, then http://localhost:8090), " +
+    "or use Chrome.";
+showGains();
+</script>
+</body>
+</html>

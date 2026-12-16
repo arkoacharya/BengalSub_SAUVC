@@ -42,6 +42,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 
 from auv.config import build, local_path, read_toml, write_overrides  # noqa: E402
+from auv.portlock import PortBusy, PortLock  # noqa: E402
 
 CONFIG = os.path.join(ROOT, "config.toml")
 LOCAL = local_path(CONFIG)
@@ -199,6 +200,7 @@ class Runner:
         self.lines: collections.deque = collections.deque(maxlen=400)
         self.console: list = []          # whole output of this run, saved as console.txt
         self.log_dir = None              # the run's folder under logs/
+        self.port = PortLock()           # shared with the joystick panel (8090)
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -242,7 +244,15 @@ class Runner:
             self.log_dir = None
             self.uses_pixhawk = kind in ("mission", "thrust") and not sim
             if self.uses_pixhawk:
+                holder = self.port.holder()
+                if holder and "forwarding" not in holder:
+                    raise RuntimeError(f"the Pixhawk port is in use by {holder}")
                 FORWARDER.pause()
+                try:
+                    self.port.acquire("the 8080 panel: a RUN / THRUST TEST is in progress")
+                except PortBusy:
+                    FORWARDER.resume()
+                    raise
             what = {"bar30": "Bar30 CHECK", "thrust": "THRUST TEST"}.get(kind, "RUN")
             what = ("SIM " if sim and kind != "bar30" else "") + what
             self.note(f"{what} pressed: starting " + " ".join(cmd[2:]))
@@ -284,6 +294,7 @@ class Runner:
         if getattr(self, "uses_pixhawk", False):
             if self.killed:
                 self.disarm_done.wait(30)   # a force-disarm may still need the port
+            self.port.release()
             FORWARDER.resume()
         if self.killed:
             kf = kill_file()
@@ -472,7 +483,8 @@ class Forwarder:
 
     Only one program may use the Pixhawk's USB port at a time, so while the panel
     runs anything that talks to the Pixhawk (RUN, THRUST TEST) forwarding is paused
-    and comes back by itself when that ends. Its on/off state survives a panel
+    and comes back by itself when that ends. While the joystick panel (8090) has the
+    port, forwarding waits and starts by itself once the joystick releases it. Its on/off state survives a panel
     restart or reboot (panel_state.json). No sudo needed: the dialout group is enough."""
 
     PORT = 5760
@@ -484,6 +496,7 @@ class Forwarder:
         self.proc: subprocess.Popen | None = None
         self.error = ""
         self.started = None
+        self.port = PortLock()           # shared with RUN and the joystick panel (8090)
         threading.Thread(target=self._watch, daemon=True).start()
 
     def device(self) -> str:
@@ -534,6 +547,11 @@ class Forwarder:
             if not os.path.exists(dev):
                 self.error = f"{dev} not found: Pixhawk not plugged in?"
                 return
+            try:
+                self.port.acquire("the 8080 panel's MAVLink TCP forwarding: switch it off there")
+            except PortBusy as exc:
+                self.error = f"waiting: {exc}"
+                return
             self.error = ""
             self.proc = subprocess.Popen(
                 [exe, f"TCP-LISTEN:{self.PORT},reuseaddr,fork", f"FILE:{dev},raw,echo=0"],
@@ -545,6 +563,7 @@ class Forwarder:
         with self.lock:
             proc, self.proc = self.proc, None
         if proc is None or proc.poll() is not None:
+            self.port.release()
             return
         try:
             os.killpg(proc.pid, signal.SIGTERM)     # also ends the per-client children of fork
@@ -556,6 +575,7 @@ class Forwarder:
                 pass
             proc.wait()
         time.sleep(0.3)                             # let the kernel release the tty
+        self.port.release()
 
     def _watch(self) -> None:
         """Start it at panel start if it was on, and restart it if it dies (Pixhawk replugged)."""
@@ -566,6 +586,7 @@ class Forwarder:
                     err = (proc.stderr.read() or "").strip().splitlines()
                     self.error = f"socat exited: {err[-1] if err else proc.returncode}; retrying"
                     self.proc = None
+                    self.port.release()
                 self._start()
             time.sleep(3)
 
