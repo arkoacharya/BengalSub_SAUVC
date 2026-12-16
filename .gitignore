@@ -21,3 +21,6 @@ config.local.toml
 
 # Web panel switches (forwarding on/off)
 panel_state.json
+
+# Web panel live status files
+.panel_run/

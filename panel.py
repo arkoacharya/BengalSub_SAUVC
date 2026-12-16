@@ -46,8 +46,11 @@ from auv.config import build, local_path, read_toml, write_overrides  # noqa: E4
 CONFIG = os.path.join(ROOT, "config.toml")
 LOCAL = local_path(CONFIG)
 LOG_DIR = os.path.join(ROOT, "logs")
-STATUS_FILE = "/tmp/auv_panel_status.json"
-LIVE_FILE = "/tmp/auv_panel_live.json"             # thrust sliders -> running mission
+# Live status (run -> panel) and thrust sliders (panel -> run). Kept in the repo folder, owned by
+# the panel's user: a leftover /tmp file from another user (e.g. a sudo run) can't block them.
+RUN_STATE_DIR = os.path.join(ROOT, ".panel_run")
+STATUS_FILE = os.path.join(RUN_STATE_DIR, "status.json")
+LIVE_FILE = os.path.join(RUN_STATE_DIR, "live.json")
 STATE_FILE = os.path.join(ROOT, "panel_state.json")      # panel switches that survive a restart (git-ignored)
 RUN_DIR = re.compile(r"\d{8}_\d{6}_[a-z_]+(_\d+)?")
 HTML = os.path.join(ROOT, "web", "panel.html")
@@ -731,6 +734,7 @@ def main() -> int:
 
     global FORWARDER
     build(read_toml(CONFIG))   # fail now, loudly, if config.toml itself is broken
+    os.makedirs(RUN_STATE_DIR, exist_ok=True)
     FORWARDER = Forwarder()
     os.makedirs(LOG_DIR, exist_ok=True)
     httpd = ThreadingHTTPServer((a.host, a.port), Handler)

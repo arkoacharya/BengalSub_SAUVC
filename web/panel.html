@@ -610,6 +610,7 @@ function render(s) {
   $("armed").textContent = armed ? "ARMED" : "DISARMED"; $("armed").className = armed ? "on" : "off";
   let reason = st.reason || "";
   if (!running && r.started && !st.state && r.exit_code && r.kind === "mission") reason = `run exited (code ${r.exit_code}) before the mission started: see the console`;
+  if (running && !r.status && r.started && s.now - r.started > 6) reason = "no live data from this run yet: see the console below";
   $("reason").textContent = reason;
   const isMission = r.kind === "mission" || !r.kind;
   const idx = isMission ? STEPS.indexOf(st.state) : -1, ab = isMission && st.state === "ABORT";

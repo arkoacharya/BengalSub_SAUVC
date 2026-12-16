@@ -41,8 +41,15 @@ def main():
         raise SystemExit(f"Bar30 not found on /dev/i2c-{a.bus}: {exc}\n"
                          f"Check wiring, that I2C is enabled (Ubuntu: on by default; Pi OS: sudo raspi-config), "
                          f"and `i2cdetect -y {a.bus}` shows 76.")
-    print(f"model in use: MS5837-{reader.sensor.model.upper()}")
-    print("zeroing for 2 s: keep the sensor in air or at the surface...")
+    print(f"model in use: MS5837-{reader.sensor.model.upper()}", flush=True)
+    print("zeroing for 2 s: keep the sensor in air or at the surface...", flush=True)
+    if a.status_file:
+        try:
+            with open(a.status_file + ".tmp", "w") as fh:
+                json.dump({"phase": "Bar30 check: zeroing", "model": reader.sensor.model}, fh)
+            os.replace(a.status_file + ".tmp", a.status_file)
+        except OSError as exc:
+            print(f"cannot write panel status {a.status_file}: {exc}", flush=True)
     time.sleep(0.3)
     zero, n, last = 0.0, 0, None
     end = time.monotonic() + 2.0
@@ -61,12 +68,16 @@ def main():
         p, t, _ = reader.latest()
         depth = (p - zero) * 100.0 / (a.density * G)
         if a.status_file:
-            tmp = a.status_file + ".tmp"
-            with open(tmp, "w") as fh:
-                json.dump({"phase": "Bar30 check", "pressure": round(p, 1), "surface": round(zero, 1),
-                           "depth": round(depth, 3), "temp": round(t, 1),
-                           "model": reader.sensor.model, "errors": reader.errors}, fh)
-            os.replace(tmp, a.status_file)
+            try:
+                tmp = a.status_file + ".tmp"
+                with open(tmp, "w") as fh:
+                    json.dump({"phase": "Bar30 check", "pressure": round(p, 1), "surface": round(zero, 1),
+                               "depth": round(depth, 3), "temp": round(t, 1),
+                               "model": reader.sensor.model, "errors": reader.errors}, fh)
+                os.replace(tmp, a.status_file)
+            except OSError as exc:              # the panel shows nothing, so say why in its console
+                if k % 25 == 0:
+                    print(f"cannot write panel status {a.status_file}: {exc}", flush=True)
         if not a.status_file or k % 5 == 0:     # once a second when the panel shows it live
             print(f"{p:8.1f} hPa  {t:5.1f} C  depth {depth:+.3f} m  i2c errors {reader.errors}", flush=True)
         k += 1
