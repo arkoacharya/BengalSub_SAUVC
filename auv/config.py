@@ -1,6 +1,7 @@
 """Load config.toml into typed dataclasses. Unknown keys are an error so typos are caught."""
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field, fields
 
@@ -12,6 +13,7 @@ else:  # Jetson JetPack 5/6 ships Python 3.8/3.10: use the tomli backport
 
 PRESSURE_MSGS = ("SCALED_PRESSURE", "SCALED_PRESSURE2", "SCALED_PRESSURE3")
 CONTROL_MODES = ("autopilot", "companion")
+FLIGHT_MODES = ("STABILIZE", "MANUAL")
 DEPTH_SOURCES = ("i2c", "mavlink")
 
 
@@ -38,9 +40,10 @@ class DepthCfg:
     kp: float = 1.6
     ki: float = 0.25
     kd: float = 0.9
-    i_limit: float = 0.3
-    max_out: float = 0.6
-    hover_bias: float = 0.0
+    i_limit: float = 0.4
+    max_out: float = 1.0
+    hover_bias: float = 0.5
+    descent_push: float = 0.5
 
 
 @dataclass
@@ -57,6 +60,7 @@ class HeadingCfg:
 
 @dataclass
 class MissionCfg:
+    flight_mode: str = "STABILIZE"
     start_delay_s: float = 10.0
     descend_timeout_s: float = 25.0
     forward1_s: float = 15.0
@@ -92,9 +96,15 @@ class Config:
     safety: SafetyCfg = field(default_factory=SafetyCfg)
 
     @property
+    def surface_run(self) -> bool:
+        """depth.target_m = 0: stay at the surface. No descent, vertical thrusters neutral."""
+        return self.depth.target_m == 0.0
+
+    @property
     def flight_mode(self) -> str:
-        """ArduSub mode for the run: ALT_HOLD when ArduSub holds depth, else STABILIZE."""
-        return "ALT_HOLD" if self.depth.mode == "autopilot" else "STABILIZE"
+        """ArduSub mode for the run: ALT_HOLD when ArduSub holds depth, else mission.flight_mode
+        (STABILIZE: ArduSub keeps roll/pitch level; MANUAL: no levelling, raw thrust)."""
+        return "ALT_HOLD" if self.depth.mode == "autopilot" else self.mission.flight_mode
 
     def validate(self) -> None:
         d, m, s = self.depth, self.mission, self.safety
@@ -111,10 +121,19 @@ class Config:
         if self.heading.mode == "autopilot" and d.mode != "autopilot":
             raise ValueError('heading.mode = "autopilot" needs depth.mode = "autopilot": ArduSub '
                              'only takes a heading target (SET_ATTITUDE_TARGET) in ALT_HOLD')
-        if not 0.1 <= d.target_m < s.max_depth_m:
-            raise ValueError("depth.target_m must be >= 0.1 and below safety.max_depth_m")
+        if d.target_m != 0.0 and not 0.1 <= d.target_m < s.max_depth_m:
+            raise ValueError("depth.target_m must be 0 (surface run: no descent) "
+                             "or from 0.1 to below safety.max_depth_m")
         if self.link.pressure_msg not in PRESSURE_MSGS + ("auto",):
             raise ValueError(f"link.pressure_msg must be auto or one of {PRESSURE_MSGS}")
+        if not 0.0 < d.max_out <= 1.0:
+            raise ValueError("depth.max_out must be within 0..1 (1 = full vertical thrust)")
+        if not -1.0 <= d.hover_bias <= 1.0 or not 0.0 <= d.descent_push <= 1.0:
+            raise ValueError("depth.hover_bias must be within -1..1 and depth.descent_push within 0..1")
+        if not 950.0 <= d.water_density <= 1050.0:
+            raise ValueError("depth.water_density must be 950..1050 kg/m^3 (fresh ~997, sea ~1025)")
+        if m.flight_mode not in FLIGHT_MODES:
+            raise ValueError(f"mission.flight_mode must be one of {FLIGHT_MODES}")
         if m.turn_direction not in ("cw", "ccw"):
             raise ValueError('mission.turn_direction must be "cw" or "ccw"')
         if not 0.0 <= m.forward_power <= 1.0:
@@ -139,16 +158,66 @@ def _fill(dc_type, data: dict, section: str):
     return obj
 
 
-def load(path: str) -> Config:
+SECTIONS = {"link": LinkCfg, "depth": DepthCfg, "heading": HeadingCfg,
+            "mission": MissionCfg, "safety": SafetyCfg}
+
+
+def local_path(path: str) -> str:
+    """config.local.toml next to config.toml: the web panel saves its values there.
+    It is git-ignored, so `git pull` never conflicts with values set in the panel."""
+    return os.path.join(os.path.dirname(os.path.abspath(path)), "config.local.toml")
+
+
+def read_toml(path: str) -> dict:
     with open(path, "rb") as fh:
-        raw = tomllib.load(fh)
-    cfg = Config()
-    sections = {"link": LinkCfg, "depth": DepthCfg, "heading": HeadingCfg,
-                "mission": MissionCfg, "safety": SafetyCfg}
-    unknown = set(raw) - set(sections)
+        return tomllib.load(fh)
+
+
+def build(raw: dict, overrides: dict | None = None) -> Config:
+    """Config from parsed TOML, with `overrides` ({section: {key: value}}) on top."""
+    merged = {k: dict(v) for k, v in raw.items()}
+    for sec, vals in (overrides or {}).items():
+        merged.setdefault(sec, {}).update(vals)
+    unknown = set(merged) - set(SECTIONS)
     if unknown:
         raise ValueError(f"unknown config sections: {sorted(unknown)}")
-    for name, typ in sections.items():
-        setattr(cfg, name, _fill(typ, raw.get(name, {}), name))
+    cfg = Config()
+    for name, typ in SECTIONS.items():
+        setattr(cfg, name, _fill(typ, merged.get(name, {}), name))
     cfg.validate()
     return cfg
+
+
+def load(path: str, overrides_path: str | None = None) -> Config:
+    """Load config.toml. With overrides_path (and that file present), its values win."""
+    overrides = None
+    if overrides_path and os.path.exists(overrides_path):
+        overrides = read_toml(overrides_path)
+    return build(read_toml(path), overrides)
+
+
+PANEL_HEADER = ("# Written by the web panel (panel.py). Values here override config.toml.\n"
+                "# Delete this file (or press 'Reset to config.toml' in the panel) to go back.")
+
+
+def write_overrides(path: str, overrides: dict, header: str = PANEL_HEADER) -> None:
+    """Write {section: {key: value}} as a flat TOML file (atomically)."""
+    lines = [header, ""]
+    for sec in SECTIONS:
+        vals = overrides.get(sec) or {}
+        if not vals:
+            continue
+        lines.append(f"[{sec}]")
+        for k, v in vals.items():
+            if isinstance(v, bool):
+                txt = "true" if v else "false"
+            elif isinstance(v, (int, float)):
+                txt = repr(v)
+            else:
+                txt = '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+            lines.append(f"{k} = {txt}")
+        lines.append("")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write("\n".join(lines))
+    os.replace(tmp, path)

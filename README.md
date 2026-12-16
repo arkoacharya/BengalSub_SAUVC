@@ -49,6 +49,9 @@ this README assumes the default: Bar30 on the Pi, PIDs on the Pi.
 ## Code layout
 
 ```
+panel.py / panel.sh web panel (set values, RUN, KILL, live status) and its tmux launcher
+web/panel.html      the panel page
+setup.sh            one-time Pi setup
 run_mission.py      operator flow: connect, zero depth, show plan, wait for "GO", run loop
 auv/bar30.py        Bar30 (MS5837-30BA) I2C driver + background reader thread
 auv/vehicle.py      MAVLink link: heartbeat, MANUAL_CONTROL, ATTITUDE in, arm/disarm, mode
@@ -61,6 +64,7 @@ tools/check_link.py        bench check of the Pixhawk link, never arms
 tools/check_bar30.py       bench check of the Bar30 on I2C, no Pixhawk needed
 tools/set_pixhawk_params.py  sets the ArduSub parameters below (writes only with --apply)
 tools/bench_test.py        single-axis tests: heading hold or depth hold alone (auv/bench.py)
+tools/disarm.py            emergency neutral + force-disarm
 tests/              offline tests (simulator, Bar30 driver, fake-ArduSub MAVLink loopback)
 ```
 
@@ -210,20 +214,96 @@ it: it should come back. It aborts if the depth passes `safety.max_depth_m`
 
 Add `--sim` to either test to try it in the simulator first.
 
-## Running in the pool
+## Running in the pool: the web panel
 
-The vehicle has no tether during the run, so your SSH session will drop. Run
-inside `tmux` so the program keeps going:
+One-time, on the Pi: `cd ~/BengalSub_SAUVC && ./setup.sh` (packages, serial/I2C
+groups, ModemManager off, `.venv`, tests; it offers to start the panel at boot).
+
+Then every time, after `ssh` into the Pi:
 
 ```bash
-ssh <user>@<onboard-computer>
+~/BengalSub_SAUVC/panel.sh
+```
+
+That is all. It creates the `.venv` and installs `requirements.txt` if they
+are missing or changed, starts the panel inside tmux session `auv` (so the
+panel and the run keep going when SSH drops as the vehicle dives), prints the
+address, and shows the panel's console with the run output. Open
+`http://<pi-address>:8080` on a laptop or phone on the same network:
+
+* **Mission values**: legs, forward power, turn angle/direction/rate, target
+  depth, countdown, timeouts, both PIDs. Saved to `config.local.toml`
+  (git-ignored), which overrides `config.toml` here and for `run_mission.py` /
+  `bench_test.py` in a terminal. **Reset to config.toml** deletes it.
+* **RUN** (press twice to confirm): saves the values, zeroes the depth at once
+  (vehicle floating at the surface, Bar30 just under water), counts down
+  `start_delay_s`, arms and runs. Pressing RUN is the GO.
+* **SIM RUN**: the same mission against the simulator in real time. Nothing arms.
+* **ArduSub mode**: STABILIZE (ArduSub keeps roll/pitch level) or MANUAL (no
+  levelling; the Pi's depth and heading PIDs still run). If STABILIZE fights a
+  vehicle that naturally rests rolled, first do QGC's level calibration with the
+  vehicle at that attitude. In MANUAL the yaw command is raw thrust, not a rate,
+  so the heading gains may need retuning (`bench_test.py heading --mode MANUAL`).
+  The tilt abort is measured from the attitude just before arming, so a natural
+  roll does not trigger it.
+* **Thrust card**: sliders (and GENTLE / NORMAL / MAX presets) for forward
+  power, hover bias, extra push down, max vertical and max yaw, with a summary
+  of what they add up to. Before a run they just edit the values. **During a
+  run they are live**: the mission picks up a change within a quarter second
+  and logs it (`live tune: ...` in run.log). Afterwards the changed values are
+  still in the form (amber); KEEP THESE saves them.
+* **Descent thrust** (Depth PID group): *Hover bias* is a constant push down
+  (cancels buoyancy), *Extra push down until depth reached* is added on top
+  until the vehicle first reaches the target, *Max vertical thrust* caps the
+  total (1.0 = full). The status shows the live vertical command: if it sits
+  at the max and the vehicle still won't sink, it needs more thrust or less
+  buoyancy. Check `JS_GAIN_DEFAULT` = 1.0 on the Pixhawk, or every command is halved.
+* **THRUST TEST** (press twice): arms, pushes straight down at *Max vertical
+  thrust* for 5 s with no PID, shows depth and the PWM ArduSub outputs on
+  outputs 3-10 (7-10 are the vertical thrusters), disarms, and says which it
+  is: PWM about 400 us from 1500 = full thrust, so a vehicle that still floats
+  is too buoyant or has a thruster pushing the wrong way; much less = ArduSub
+  scales it down (run `tools/set_pixhawk_params.py`: JS_GAIN_DEFAULT,
+  JS_GAIN_MAX, JS_THR_GAIN, RC3_MIN/MAX). Also `python3 tools/thrust_test.py`.
+  The PWM boxes also update during a run.
+* **Pressure sensor**: water density, Bar30 model, I2C bus. **CHECK BAR30**
+  reads it for 60 s (zeroed at the start) and shows pressure and depth live;
+  a run shows pressure and the surface zero too.
+* **Surface run**: set *Target depth* to **0**. No descent; the vertical
+  thrusters stay neutral and only heading hold and forward thrust run. Set
+  *Turn angle* to 0 to skip the turn and *Forward leg 2* to 0 for a single
+  straight leg.
+* **KILL** (or Esc): kill file + stop; the run aborts and disarms. If it has
+  not exited in 3 s the panel kills it and force-disarms the Pixhawk
+  (`tools/disarm.py`). Works only while the network reaches the Pi: **in the
+  water, the mechanical kill switch is the kill.**
+* Live state, heading compass, depth gauge, thruster PWM and the console.
+* The header shows the Pi's hostname and IP with a ready `ssh user@ip` command
+  (click to copy), so you never need `.local` name resolution.
+* **MAVLink over TCP** switch: runs `socat TCP-LISTEN:5760,reuseaddr,fork
+  FILE:/dev/ttyACM0,raw,echo=0` for QGC on the laptop (QGC > Comm Links > TCP,
+  the Pi's address, port 5760). Only one program can use the Pixhawk's USB
+  port, so it pauses by itself while RUN or THRUST TEST uses the Pixhawk and
+  comes back afterwards. It stays on across panel restarts and reboots
+  (`panel_state.json`). No sudo needed (dialout group).
+* **Run logs, saved on the Pi first**: every run, thrust test and bench test
+  gets its own folder `logs/<time>_<kind>/` with `run.log`, `telemetry.csv`,
+  `mavlink.tlog` (every MAVLink message, opens in MAVExplorer or QGC replay),
+  `config_used.toml`, `console.txt` and `result.json`. Written and flushed on
+  the Pi as the run goes, so a dropped link loses nothing. With
+  **auto-download** on, the panel downloads each new finished run as a zip to
+  the laptop as soon as it can reach the Pi again.
+
+`panel.sh stop` stops the panel (a run in progress is killed and disarmed),
+`panel.sh restart` after a `git pull`, `panel.sh autostart` / `noautostart`
+to start it at boot. In the console, Ctrl-b d leaves it running. The panel has
+no password: anyone on the same network can open it.
+
+### Without the panel
+```bash
 cd ~/BengalSub_SAUVC && . .venv/bin/activate
 tmux new -s run
-python3 run_mission.py
-#  -> vehicle floating at the surface: press Enter (zeros depth)
-#  -> check the plan it prints (mode STABILIZE, Bar30 via i2c, depth/heading by companion), type GO
-#  -> 10 s countdown: disconnect, hold the vehicle against the start wall, let go
-# Ctrl-b d detaches; `tmux attach -t run` re-attaches after you reconnect.
+python3 run_mission.py      # Enter zeroes depth, type GO; Ctrl-b d detaches
 ```
 
 Each run writes `logs/run_<time>.log` and `logs/run_<time>.csv` at 20 Hz:
@@ -244,14 +324,14 @@ mode. Open the CSV in a spreadsheet to tune.
 ## Safety
 
 * **Never arms on its own.** Press Enter to zero depth, then type `GO`
-  exactly. A `start_delay_s` countdown (10 s) follows with the thrusters disarmed.
+  exactly (or press RUN twice in the web panel). A `start_delay_s` countdown (10 s) follows with the thrusters disarmed.
 * **Kill paths** (any one stops thrust and force-disarms):
   1. The physical kill switch (required by the rules; the real safety device).
-  2. `Ctrl-C` in the terminal, or `kill <pid>` (SIGTERM).
+  2. KILL in the web panel (while the network reaches the Pi), `Ctrl-C` in the terminal, or `kill <pid>` (SIGTERM).
   3. `touch /tmp/auv_kill` from any shell. The program refuses to start while this file exists.
 * **Automatic aborts:** mission timeout (100 s from arming), Pixhawk heartbeat
   lost (3 s), depth or attitude data older than 1 s, depth beyond 1.0 m (the
-  gate's bottom bar), roll or pitch beyond 45 deg, depth not reached within 25 s,
+  gate's bottom bar), roll or pitch moving more than 45 deg from the attitude at arming, depth not reached within 25 s,
   the autopilot disarming (kill switch or failsafe), mode change or arming refused,
   any exception.
 * On abort and at the end: neutral thrust, then force-disarm (sent 3 times). The

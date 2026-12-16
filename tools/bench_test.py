@@ -19,14 +19,14 @@ import os
 import signal
 import sys
 import time
-from datetime import datetime
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
 
 from auv.bench import DepthTest, HeadingTest     # noqa: E402
-from auv.config import load                      # noqa: E402
+from auv.config import load, local_path          # noqa: E402
 from auv.mission import run_loop                 # noqa: E402
+from auv.runlog import RunLog                    # noqa: E402
 
 
 def main() -> int:
@@ -36,13 +36,15 @@ def main() -> int:
     ap.add_argument("--duration", type=float, default=60.0, help="seconds to run after arming (default 60)")
     ap.add_argument("--power", type=float, default=0.2, help="heading test: forward power 0..0.5 (default 0.2)")
     ap.add_argument("--depth", type=float, default=0.3, help="depth test: target depth in m (default 0.3)")
-    ap.add_argument("--mode", default="STABILIZE", choices=("STABILIZE", "MANUAL"),
-                    help="ArduSub mode (default STABILIZE, as in the mission)")
+    ap.add_argument("--mode", default=None, choices=("STABILIZE", "MANUAL"),
+                    help="ArduSub mode (default: mission.flight_mode, as in the mission)")
     ap.add_argument("--countdown", type=float, default=None, help="seconds between GO and arming")
     ap.add_argument("--sim", action="store_true", help="run against the built-in simulator")
     a = ap.parse_args()
 
-    cfg = load(a.config)
+    cfg = load(a.config, local_path(a.config))   # values set in the web panel apply here too
+    if a.mode is None:
+        a.mode = cfg.mission.flight_mode
     if a.countdown is not None:
         cfg.mission.start_delay_s = a.countdown
     if not 0.0 <= a.power <= 0.5:
@@ -53,16 +55,9 @@ def main() -> int:
         if not 0.1 <= a.depth < cfg.safety.max_depth_m:
             raise SystemExit(f"--depth must be 0.1 .. below safety.max_depth_m ({cfg.safety.max_depth_m})")
 
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_dir = os.path.join(ROOT, "logs")
-    os.makedirs(log_dir, exist_ok=True)
-    log_fh = open(os.path.join(log_dir, f"bench_{a.test}_{stamp}.log"), "w")
-
-    def log(msg: str) -> None:
-        line = f"{datetime.now():%H:%M:%S.%f}"[:-3] + f"  {msg}"
-        print(line, flush=True)
-        log_fh.write(line + "\n")
-        log_fh.flush()
+    rl = RunLog(f"bench_{a.test}", sim=a.sim)    # logs/<time>_bench_<test>/
+    log = rl.log
+    rl.save_config(cfg)
 
     if os.path.exists(cfg.safety.kill_file):
         log(f"Kill file {cfg.safety.kill_file} exists. Remove it (rm {cfg.safety.kill_file}) and start again.")
@@ -83,7 +78,7 @@ def main() -> int:
                 reader = Bar30Reader(Bar30(bus=cfg.depth.i2c_bus, model=cfg.depth.bar30_model, log=log),
                                      log=log).start()
         vehicle = MavVehicle(cfg.link, cfg.depth.water_density, log=log, depth_mode=depth_mode,
-                             depth_reader=reader)
+                             depth_reader=reader, tlog_path=rl.path("mavlink.tlog"))
         clock_fn, sleep_fn = time.monotonic, time.sleep
 
     vehicle.connect()
@@ -110,7 +105,7 @@ def main() -> int:
             log("Not started. Vehicle was not armed.")
             return 0
 
-    csv_path = os.path.join(log_dir, f"bench_{a.test}_{stamp}{'_sim' if a.sim else ''}.csv")
+    csv_path = rl.path("telemetry.csv")
     test = cls(cfg, vehicle, duration_s=a.duration, flight_mode=a.mode, log=log, csv_path=csv_path, **kw)
 
     def on_signal(signum, _frame):
@@ -120,7 +115,8 @@ def main() -> int:
 
     final = run_loop(test, vehicle, cfg.safety.loop_hz, clock=clock_fn, sleep=sleep_fn)
     log(f"finished: {final} {test.reason}".rstrip())
-    log(f"telemetry: {csv_path}")
+    log(f"logs: {rl.dir}")
+    rl.finish(final, test.reason)
     return 0 if final == "DONE" else 1
 
 

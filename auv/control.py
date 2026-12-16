@@ -27,6 +27,17 @@ def clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+def tilt_fault(roll: float, pitch: float, ref, limit_deg: float):
+    """Tilt abort, measured from `ref` = (roll, pitch) captured just before arming, so a
+    vehicle that naturally rests rolled (uneven buoyancy, no levelling in MANUAL) is not
+    aborted for that. Returns a reason string or None."""
+    r0, p0 = ref if ref is not None else (0.0, 0.0)
+    if abs(wrap180(roll - r0)) > limit_deg or abs(wrap180(pitch - p0)) > limit_deg:
+        return (f"tilt roll {roll:.0f} pitch {pitch:.0f}: more than {limit_deg:.0f} deg "
+                f"from the start attitude ({r0:.0f}, {p0:.0f})")
+    return None
+
+
 def wrap180(deg: float) -> float:
     """Wrap an angle to (-180, 180]."""
     d = math.fmod(deg + 180.0, 360.0)
@@ -68,10 +79,12 @@ class DepthController:
         self.pid = PID(cfg.kp, cfg.ki, cfg.kd, cfg.i_limit, cfg.max_out)
         self.target = cfg.target_m
         self.setpoint: float | None = None
+        self.reached = False      # True once the vehicle first got within tolerance of the target
 
     def reset(self, current_depth: float) -> None:
         self.pid.reset()
         self.setpoint = current_depth
+        self.reached = False
 
     def at_depth(self, depth: float) -> bool:
         return (self.setpoint is not None and abs(self.setpoint - self.target) < 1e-6
@@ -86,9 +99,17 @@ class DepthController:
         return self.setpoint
 
     def update(self, depth: float, depth_rate: float, dt: float) -> float:
-        """Companion mode: advance the setpoint and return vertical thrust (+ = down)."""
+        """Companion mode: advance the setpoint and return vertical thrust (+ = down).
+        Until the vehicle first reaches the target band, descent_push is added on top of
+        hover_bias, so a positively buoyant vehicle is driven down instead of waiting for
+        the integrator to build up."""
         self.advance(depth, dt)
-        return self.pid.update(self.setpoint - depth, depth_rate, dt, bias=self.cfg.hover_bias)
+        if not self.reached and abs(depth - self.target) <= self.cfg.tolerance_m:
+            self.reached = True
+        bias = self.cfg.hover_bias
+        if not self.reached and depth < self.target:
+            bias += self.cfg.descent_push
+        return self.pid.update(self.setpoint - depth, depth_rate, dt, bias=bias)
 
 
 class HeadingController:

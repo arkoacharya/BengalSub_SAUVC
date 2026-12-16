@@ -17,7 +17,7 @@ import os
 import time
 
 from .config import Config
-from .control import DepthController, HeadingController, wrap180
+from .control import DepthController, HeadingController, tilt_fault, wrap180
 
 FINISHED = ("DONE", "ABORT")
 
@@ -34,13 +34,18 @@ class QualificationMission:
         self.last_t = None
         self.reason = ""
         self.stop_requested = False   # set by the signal handler
+        self.live = None              # LiveTuning: thrust values changed from the web panel mid-run
+        self._live_n = 0
         self.base_heading = None
         self.settle_since = None
         self.fwd = 0.0
+        self.vert = 0.0           # last vertical command (+ = down), for the panel
+        self.tilt_ref = None      # (roll, pitch) just before arming: tilt abort is measured from it
         self._csv = None
         if csv_path:
             os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
             self._csv_fh = open(csv_path, "w", newline="")
+            self._csv_rows = 0
             self._csv = csv.writer(self._csv_fh)
             self._csv.writerow(["t", "state", "depth", "depth_sp", "bar30_depth", "heading",
                                 "heading_sp", "fwd", "vert", "yaw", "roll", "pitch", "armed", "mode"])
@@ -76,8 +81,9 @@ class QualificationMission:
             return "vehicle disarmed (physical kill switch or autopilot failsafe)"
         if s.depth > c.max_depth_m:
             return f"depth {s.depth:.2f} m beyond max {c.max_depth_m} m"
-        if abs(s.roll) > c.max_tilt_deg or abs(s.pitch) > c.max_tilt_deg:
-            return f"tilt roll {s.roll:.0f} pitch {s.pitch:.0f} beyond {c.max_tilt_deg}"
+        tilt = tilt_fault(s.roll, s.pitch, self.tilt_ref, c.max_tilt_deg)
+        if tilt:
+            return tilt
         if self.arm_t is not None and now - self.arm_t > self.cfg.mission.mission_timeout_s:
             return "mission timeout"
         return None
@@ -95,6 +101,14 @@ class QualificationMission:
         self.last_t = now
         m, s = self.cfg.mission, self.v.state
 
+        if self.live is not None:
+            self._live_n += 1
+            if self._live_n % 5 == 0:          # 4 times a second at 20 Hz
+                try:
+                    self.live.apply(self)
+                except Exception as exc:       # tuning must never stop the run
+                    self.log(f"live tune ignored: {exc!r}")
+
         fault = self._safety(now)
         if fault:
             self.abort(fault, now)
@@ -105,6 +119,8 @@ class QualificationMission:
         if self.state == "COUNTDOWN":
             self.v.neutral()
             if elapsed >= m.start_delay_s:
+                self.tilt_ref = (s.roll, s.pitch)
+                self.log(f"start attitude: roll {s.roll:.1f}, pitch {s.pitch:.1f} deg")
                 self._enter("ARM", now)
             return self.state
 
@@ -120,8 +136,13 @@ class QualificationMission:
             self.base_heading = s.heading
             self.heading.hold(s.heading)
             self.depth.reset(max(0.0, s.depth))
-            self.log(f"armed. base heading {s.heading:.1f} deg, target depth {self.depth.target:.2f} m")
-            self._enter("DESCEND", now)
+            if self.cfg.surface_run:
+                self.log(f"armed. base heading {s.heading:.1f} deg, surface run: no descent, "
+                         "vertical thrusters neutral")
+                self._enter("FORWARD1", now)
+            else:
+                self.log(f"armed. base heading {s.heading:.1f} deg, target depth {self.depth.target:.2f} m")
+                self._enter("DESCEND", now)
             return self.state
 
         # --- states with active depth + heading hold ---
@@ -143,7 +164,10 @@ class QualificationMission:
                 self._enter("STOP1", now)
 
         elif self.state == "STOP1":
-            if elapsed >= m.stop_s:
+            if elapsed >= m.stop_s and m.turn_deg == 0:
+                self.log("turn angle 0: no turn")
+                self._enter("FORWARD2", now)
+            elif elapsed >= m.stop_s:
                 sign = 1.0 if m.turn_direction == "cw" else -1.0
                 goal = self.heading.turn_by(sign * m.turn_deg, m.turn_rate_dps)
                 self.log(f"turning {m.turn_direction} to {goal:.1f} deg")
@@ -175,7 +199,9 @@ class QualificationMission:
                 self.v.disarm()
                 return self.state
 
-        if self.cfg.depth.mode == "autopilot":
+        if self.cfg.surface_run:
+            vert = 0.0     # surface run: vertical thrusters neutral, the vehicle floats
+        elif self.cfg.depth.mode == "autopilot":
             vert = 0.0     # z neutral: ArduSub holds the target we send
             self.v.send_depth_target(self.depth.advance(s.depth, dt))
         else:
@@ -186,29 +212,45 @@ class QualificationMission:
             self.v.send_heading_target(self.heading.setpoint)
         else:
             yaw = self.heading.update(s.heading, s.yaw_rate, dt)
+        self.vert = vert
         self.v.send_control(forward=self.fwd, vertical_down=vert, yaw=yaw)
         if self._csv:
             self._csv.writerow([f"{now - self.t0:.3f}", self.state, f"{s.depth:.3f}",
-                                f"{self.depth.setpoint:.3f}", f"{s.bar30_depth:.3f}",
+                                f"{self.depth.setpoint or 0.0:.3f}", f"{s.bar30_depth:.3f}",
                                 f"{s.heading:.1f}", f"{self.heading.setpoint:.1f}",
                                 f"{self.fwd:.2f}", f"{vert:.3f}", f"{yaw:.3f}",
                                 f"{s.roll:.1f}", f"{s.pitch:.1f}", int(s.armed), s.mode])
+            self._csv_rows += 1
+            if self._csv_rows % 20 == 0:      # once a second: a cut-off run keeps its telemetry
+                self._csv_fh.flush()
         return self.state
 
     def close(self) -> None:
-        if self._csv:
+        if self._csv and not self._csv_fh.closed:
+            self._csv_fh.flush()
+            try:
+                os.fsync(self._csv_fh.fileno())
+            except OSError:
+                pass
             self._csv_fh.close()
 
 
 def run_loop(mission: QualificationMission, vehicle, hz: float,
-             clock=time.monotonic, sleep=time.sleep) -> str:
-    """Fixed-rate loop. Always leaves the vehicle disarmed, whatever happens."""
+             clock=time.monotonic, sleep=time.sleep, on_tick=None) -> str:
+    """Fixed-rate loop. Always leaves the vehicle disarmed, whatever happens.
+    on_tick(mission), if given, is called after every step (e.g. to publish status)."""
     period = 1.0 / hz
     try:
         while True:
             t = clock()
             vehicle.poll()
-            if mission.step(clock()) in FINISHED:
+            finished = mission.step(clock()) in FINISHED
+            if on_tick:
+                try:
+                    on_tick(mission)
+                except Exception:  # a status writer must never stop the control loop
+                    pass
+            if finished:
                 break
             sleep(max(0.0, period - (clock() - t)))
     except BaseException as exc:  # includes KeyboardInterrupt

@@ -124,5 +124,67 @@ class TestI2CDepthPath(unittest.TestCase):
         self.assertEqual(v.state.depth_t, 2.0)
 
 
+
+class FlakyBus(FakeBus):
+    """Every call fails with ETIMEDOUT while `dead` is True (a stuck or noisy bus)."""
+    def __init__(self, *a, dead=False, **k):
+        super().__init__(*a, **k)
+        self.dead, self.closed = dead, False
+
+    def _check(self):
+        if self.dead:
+            raise TimeoutError(110, "Connection timed out")
+
+    def write_byte(self, addr, cmd):
+        self._check(); super().write_byte(addr, cmd)
+
+    def read_word_data(self, addr, reg):
+        self._check(); return super().read_word_data(addr, reg)
+
+    def read_i2c_block_data(self, addr, reg, n):
+        self._check(); return super().read_i2c_block_data(addr, reg, n)
+
+    def close(self):
+        self.closed = True
+
+
+class TestBar30Recovery(unittest.TestCase):
+    def setUp(self):
+        self.prom = prom_with_crc(DATASHEET_C)
+
+    def test_start_retries_with_a_fresh_bus(self):
+        buses = [FlakyBus(self.prom, d1=D1_SURFACE, dead=True), FlakyBus(self.prom, d1=D1_SURFACE, dead=True),
+                 FlakyBus(self.prom, d1=D1_SURFACE)]
+        made = iter(buses)
+        s = Bar30(bus_factory=lambda: next(made), **QUIET)
+        s.init_with_retry(attempts=5, first_delay=0.001)
+        self.assertEqual(s.model, "30ba")
+        self.assertIs(s.bus, buses[2])
+        self.assertTrue(buses[0].closed and buses[1].closed)
+
+    def test_start_gives_up_with_advice(self):
+        s = Bar30(bus_factory=lambda: FlakyBus(self.prom, dead=True), **QUIET)
+        with self.assertRaises(RuntimeError) as ctx:
+            s.init_with_retry(attempts=3, first_delay=0.001)
+        self.assertIn("i2cdetect", str(ctx.exception))
+
+    def test_reader_reconnects_mid_run(self):
+        first = FlakyBus(self.prom, d1=D1_SURFACE)
+        later = []
+
+        def factory():
+            later.append(FlakyBus(self.prom, d1=D1_SURFACE))
+            return later[-1]
+        s = Bar30(smbus=first, bus_factory=factory, model="30ba", **QUIET)
+        r = Bar30Reader(s, **QUIET).start()
+        time.sleep(0.1)
+        first.dead = True                      # bus stuck mid-run
+        t_dead = time.monotonic()
+        time.sleep(0.6)
+        r.close()
+        self.assertGreaterEqual(r.reconnects, 1)
+        self.assertGreater(r.latest()[2], t_dead)    # fresh samples after the reconnect
+
+
 if __name__ == "__main__":
     unittest.main()

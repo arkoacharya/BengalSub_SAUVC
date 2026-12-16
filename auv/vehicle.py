@@ -26,6 +26,7 @@ send_control() every tick. No threads.
 from __future__ import annotations
 
 import math
+import struct
 import time
 from dataclasses import dataclass
 
@@ -52,6 +53,8 @@ class VehicleState:
     bar30_depth: float = float("nan")  # m, from raw Bar30 pressure; logged in both modes
     ap_alt: float = float("nan")     # VFR_HUD.alt, m (negative under water)
     ap_alt_t: float = 0.0
+    servo: tuple = ()                # SERVO_OUTPUT_RAW: PWM us of outputs 1..16 (0 = not sent)
+    servo_t: float = 0.0
 
 
 def to_thrust_axes(forward: float, lateral: float, vertical_down: float, yaw: float):
@@ -64,13 +67,15 @@ def to_thrust_axes(forward: float, lateral: float, vertical_down: float, yaw: fl
 
 class MavVehicle:
     def __init__(self, cfg: LinkCfg, water_density: float, log=print, depth_mode: str = "companion",
-                 depth_reader=None):
+                 depth_reader=None, tlog_path: str | None = None):
         from pymavlink import mavutil  # imported here so the sim/tests run without it
         self.mavutil = mavutil
         self.cfg = cfg
         self.rho = water_density
         self.depth_mode = depth_mode
         self.depth_reader = depth_reader        # Bar30Reader when the Bar30 is on our own I2C
+        self.tlog_path = tlog_path              # record every MAVLink message here (MAVExplorer / QGC replay)
+        self._tlog = None
         self._last_i2c_t = 0.0
         self.surface_alt: float | None = None   # VFR_HUD.alt at the surface (autopilot depth mode)
         self.log = log
@@ -89,6 +94,8 @@ class MavVehicle:
         self.m = mu.mavlink_connection(self.cfg.url, baud=self.cfg.baud,
                                        source_system=self.cfg.source_system,
                                        source_component=self.cfg.source_component)
+        if self.tlog_path:
+            self._tlog = open(self.tlog_path, "wb")
         hb = self.m.wait_heartbeat(timeout=timeout)
         if hb is None:
             raise RuntimeError("no heartbeat from the Pixhawk; check cable/URL")
@@ -111,6 +118,10 @@ class MavVehicle:
             self.m.mav.command_long_send(self.m.target_system, self.m.target_component,
                                          mu.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                                          msg_id, 50_000, 0, 0, 0, 0, 0)  # 20 Hz
+        # thruster PWM actually commanded by ArduSub, for the panel / logs
+        self.m.mav.command_long_send(self.m.target_system, self.m.target_component,
+                                     mu.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+                                     mu.MAVLINK_MSG_ID_SERVO_OUTPUT_RAW, 200_000, 0, 0, 0, 0, 0)  # 5 Hz
 
     def _resolve_pressure_source(self, listen_s: float = 3.0) -> None:
         """Listen briefly, then pick (auto) or confirm (explicit) the Bar30 message."""
@@ -169,6 +180,9 @@ class MavVehicle:
             msg = self.m.recv_match(blocking=False)
             if msg is None:
                 break
+            if self._tlog is not None and msg.get_type() != "BAD_DATA":
+                # .tlog format: 8-byte big-endian microseconds, then the raw MAVLink packet
+                self._tlog.write(struct.pack(">Q", int(time.time() * 1e6) & ~3) + msg.get_msgbuf())
             self._handle(msg, now)
         if self.depth_reader is not None:
             sample = self.depth_reader.latest()
@@ -178,6 +192,16 @@ class MavVehicle:
         if now - self._last_hb_sent >= 1.0:
             self.send_heartbeat()
             self._last_hb_sent = now
+            self.flush_tlog()
+
+    def flush_tlog(self) -> None:
+        """The tlog is written with a buffer: push it to disk once a second."""
+        fh = self._tlog
+        if fh is not None:
+            try:
+                fh.flush()
+            except (OSError, ValueError):
+                pass
 
     def _handle(self, msg, now: float) -> None:
         t = msg.get_type()
@@ -192,6 +216,9 @@ class MavVehicle:
             s.yaw_rate = math.degrees(msg.yawspeed)
             s.roll, s.pitch = math.degrees(msg.roll), math.degrees(msg.pitch)
             s.att_t = now
+        elif t == "SERVO_OUTPUT_RAW" and getattr(msg, "port", 0) == 0:
+            s.servo = tuple(getattr(msg, f"servo{i}_raw", 0) or 0 for i in range(1, 17))
+            s.servo_t = now
         elif t == "VFR_HUD":
             s.ap_alt, s.ap_alt_t = msg.alt, now
             if self.depth_mode == "autopilot" and self.surface_alt is not None:
@@ -330,3 +357,4 @@ class MavVehicle:
             except Exception as exc:  # never let a send error stop the disarm attempts
                 self.log(f"disarm send error: {exc}")
             time.sleep(0.05)
+        self.flush_tlog()

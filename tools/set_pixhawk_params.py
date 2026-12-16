@@ -7,7 +7,8 @@ On a Pixhawk 6X, outputs 1-8 are the MAIN (I/O) pins and outputs 9-16 the AUX
 (FMU) pins, so "outputs 3-10" = MAIN 3..8 + AUX 1..2. Thruster N (ArduSub's
 motor number in the frame diagram) must be plugged into output N+2.
 
-2. Pi-side control: every MANUAL_CONTROL axis reaches the motors in full.
+2. Pi-side control: every MANUAL_CONTROL axis reaches the motors in full
+   (JS_GAIN_DEFAULT, JS_GAIN_MAX, JS_THR_GAIN = 1.0; RC3-6 range 1100..1900).
    ArduSub multiplies each axis by the joystick gain (JS_GAIN_DEFAULT, default
    0.5) and drops small inputs in the RC dead zones (30-40 us by default), which
    would swallow the small corrections of the depth and heading PIDs on the Pi.
@@ -29,7 +30,7 @@ MOTOR1_FUNCTION = 33             # SERVOn_FUNCTION: 33..40 = Motor1..Motor8
 
 
 INT16, REAL32 = mavutil.mavlink.MAV_PARAM_TYPE_INT16, mavutil.mavlink.MAV_PARAM_TYPE_REAL32
-FLOAT_PARAMS = {"JS_GAIN_DEFAULT"}
+FLOAT_PARAMS = {"JS_GAIN_DEFAULT", "JS_GAIN_MAX", "JS_THR_GAIN"}
 
 
 def wanted():
@@ -41,9 +42,19 @@ def wanted():
         p[f"SERVO{out}_MIN"] = 1100
         p[f"SERVO{out}_MAX"] = 1900
         p[f"SERVO{out}_TRIM"] = 1500
+    # Throttle reaching the motors = 1500 - 400 * JS_GAIN * JS_THR_GAIN for full down,
+    # so both must be 1.0 for the full 1100..1900 us. JS_GAIN_DEFAULT is only used if it
+    # lies within JS_GAIN_MIN..JS_GAIN_MAX, and only read at boot.
     p["JS_GAIN_DEFAULT"] = 1.0
+    p["JS_GAIN_MAX"] = 1.0
+    p["JS_THR_GAIN"] = 1.0
     for ch in (3, 4, 5, 6):        # throttle, yaw, forward, lateral
         p[f"RC{ch}_DZ"] = 0
+        # norm_input() scales the override by these: a range calibrated wider than
+        # 1100..1900 (e.g. 1000..2000 from an RC calibration) loses thrust at full stick.
+        p[f"RC{ch}_MIN"] = 1100
+        p[f"RC{ch}_MAX"] = 1900
+        p[f"RC{ch}_TRIM"] = 1500
     p["SYSID_MYGCS"] = 255
     return p
 

@@ -102,6 +102,85 @@ class TestMission(unittest.TestCase):
         self.assertLess(max(abs(d - cfg.depth.target_m) for d in legs), 0.1)
         self.assertLess(abs(wrap180(v.state.heading - (m.base_heading + 180))), 10)
 
+    def test_surface_run_depth_zero(self):
+        # depth 0: no descent, vertical neutral, straight forward for the set time, heading held
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.depth.target_m = 0.0
+        cfg.mission.turn_deg = 0.0
+        cfg.mission.forward2_s = 0.0
+        cfg.validate()
+        self.assertTrue(cfg.surface_run)
+        cfg, clock, v, m = make(cfg)
+        trace = run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        states = [st for _, st, *_ in trace]
+        self.assertNotIn("DESCEND", states)
+        self.assertNotIn("TURN", states)
+        self.assertTrue(all(z == 0.0 for z in v.sent_z))
+        self.assertLess(max(d for _, _, d, _, _ in trace), 0.1)     # stays at the surface
+        ts = [t for t, st, *_ in trace if st == "FORWARD1"]
+        self.assertAlmostEqual(ts[-1] - ts[0], cfg.mission.forward1_s, delta=0.15)
+        hs = [h for _, st, _, h, _ in trace if st == "FORWARD1"]
+        self.assertLess(max(abs(wrap180(h - m.base_heading)) for h in hs), 10)
+
+    def test_manual_flight_mode(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.mission.flight_mode = "MANUAL"
+        cfg.validate()
+        self.assertEqual(cfg.flight_mode, "MANUAL")
+        cfg, clock, v, m = make(cfg)
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertEqual(v.state.mode, "MANUAL")
+        cfg.mission.flight_mode = "ACRO"
+        with self.assertRaises(ValueError):
+            cfg.validate()
+
+    def test_natural_roll_is_not_a_tilt_fault(self):
+        # rests rolled 50 deg (beyond max_tilt 45): tilt is measured from the start attitude
+        cfg, clock, v, m = make()
+        v.roll_offset = 50.0
+        run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertAlmostEqual(m.tilt_ref[0], 50.0, delta=5)
+
+    def test_tilt_change_after_arming_aborts(self):
+        cfg, clock, v, m = make()
+
+        def hook(t, st):
+            if st == "FORWARD1":
+                v.roll_offset = 60.0
+        run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "ABORT")
+        self.assertIn("tilt", m.reason)
+        self.assertFalse(v.state.armed)
+
+    def test_live_thrust_tuning(self):
+        from auv import live
+        cfg, clock, v, m = make()
+        path = os.path.join(tempfile.mkdtemp(), "live.json")
+        m.live = live.LiveTuning(path, log=lambda *_: None)
+        seen = []
+
+        def hook(t, st):
+            if st == "FORWARD1" and not seen:
+                live.write(path, {"forward_power": 0.8, "depth_max_out": 0.7, "bogus": 5, "hover_bias": 9})
+                seen.append(t)
+        trace = run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertAlmostEqual(cfg.mission.forward_power, 0.8)
+        self.assertAlmostEqual(m.depth.pid.max_out, 0.7)
+        self.assertAlmostEqual(cfg.depth.hover_bias, 1.0)          # clamped
+        self.assertEqual(m.fwd, 0.0)                                 # stopped at the end
+        with self.assertRaises(ValueError):
+            live.clean({"forward_power": "nan"})
+
+    def test_depth_between_0_and_01_rejected(self):
+        cfg = load(os.path.join(HERE, "..", "config.toml"))
+        cfg.depth.target_m = 0.05
+        with self.assertRaises(ValueError):
+            cfg.validate()
+
     def test_defaults_are_pi_i2c_companion(self):
         cfg = load(os.path.join(HERE, "..", "config.toml"))
         self.assertEqual((cfg.depth.source, cfg.depth.mode, cfg.heading.mode), ("i2c", "companion", "companion"))

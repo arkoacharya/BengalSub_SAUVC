@@ -21,7 +21,7 @@ import math
 import os
 
 from .config import Config
-from .control import DepthController, HeadingController, wrap180
+from .control import DepthController, HeadingController, tilt_fault, wrap180
 
 FINISHED = ("DONE", "ABORT")
 
@@ -33,6 +33,7 @@ class BenchTest:
                  log=print, csv_path: str | None = None, print_hz: float = 2.0):
         self.cfg, self.v, self.log = cfg, vehicle, log
         self.duration_s, self.flight_mode = duration_s, flight_mode
+        self.tilt_ref = None      # (roll, pitch) just before arming
         self.state, self.state_t = "COUNTDOWN", 0.0
         self.t0 = self.arm_t = self.last_t = None
         self.reason = ""
@@ -88,8 +89,9 @@ class BenchTest:
             return "vehicle disarmed (physical kill switch or autopilot failsafe)"
         if not math.isnan(s.depth) and s.depth > c.max_depth_m:
             return f"depth {s.depth:.2f} m beyond max {c.max_depth_m} m"
-        if abs(s.roll) > c.max_tilt_deg or abs(s.pitch) > c.max_tilt_deg:
-            return f"tilt roll {s.roll:.0f} pitch {s.pitch:.0f} beyond {c.max_tilt_deg}"
+        tilt = tilt_fault(s.roll, s.pitch, self.tilt_ref, c.max_tilt_deg)
+        if tilt:
+            return tilt
         if self.arm_t is not None and now - self.arm_t > self.duration_s + 5.0:
             return "test timeout"
         return None
@@ -111,6 +113,7 @@ class BenchTest:
         if self.state == "COUNTDOWN":
             self.v.neutral()
             if now - self.state_t >= self.cfg.mission.start_delay_s:
+                self.tilt_ref = (self.v.state.roll, self.v.state.pitch)
                 self._enter("ARM", now)
             return self.state
 

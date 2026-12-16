@@ -91,15 +91,52 @@ class Bar30:
     """Blocking driver. Use Bar30Reader in the control program."""
 
     def __init__(self, bus: int = 1, address: int = ADDR, osr: int = OSR_4096, smbus=None,
-                 model: str = "auto", log=print):
+                 model: str = "auto", log=print, bus_factory=None):
         if model not in MODELS:
             raise ValueError(f"model must be one of {MODELS}")
-        if smbus is None:
-            from smbus2 import SMBus   # imported here so the sim/tests run without it
-            smbus = SMBus(bus)
-        self.bus, self.addr, self.osr = smbus, address, osr
+        if bus_factory is None and smbus is None:
+            def bus_factory():
+                from smbus2 import SMBus   # imported here so the sim/tests run without it
+                return SMBus(bus)
+        self._factory = bus_factory            # opens a fresh handle on the I2C bus
+        self.busnum = bus
+        self.bus = smbus if smbus is not None else bus_factory()
+        self.addr, self.osr = address, osr
         self.model, self.log = model, log
         self.prom: list[int] = []
+
+    def reopen(self) -> None:
+        """Close and reopen the I2C bus handle (clears a handle left in a bad state)."""
+        if self._factory is None:
+            return
+        try:
+            close = getattr(self.bus, "close", None)
+            if close:
+                close()
+        except OSError:
+            pass
+        self.bus = self._factory()
+
+    def init_with_retry(self, attempts: int = 6, first_delay: float = 0.3) -> None:
+        """init(), retried with the bus reopened in between. I2C noise from thruster
+        wiring or a marginal contact often fails one attempt and passes the next."""
+        last = None
+        for i in range(attempts):
+            try:
+                if i:
+                    self.reopen()
+                self.init()
+                if i:
+                    self.log(f"Bar30 OK on attempt {i + 1}")
+                return
+            except (OSError, RuntimeError) as exc:
+                last = exc
+                self.log(f"Bar30 start attempt {i + 1}/{attempts} failed: {exc}")
+                time.sleep(min(2.0, first_delay * (i + 1)))
+        raise RuntimeError(
+            f"Bar30 on /dev/i2c-{self.busnum} did not answer after {attempts} attempts ({last}). "
+            "Power the whole vehicle off for 10 s, check the cable (short, away from thruster/ESC "
+            f"wires, dry contacts), and that `sudo i2cdetect -y {self.busnum}` shows 76.")
 
     def init(self) -> None:
         self.bus.write_byte(self.addr, _RESET)
@@ -148,23 +185,42 @@ class Bar30Reader:
         self._sample: tuple[float, float, float] | None = None   # (hPa, degC, monotonic t)
         self._stop = threading.Event()
         self.errors = 0
+        self.reconnects = 0
         self._thread = threading.Thread(target=self._run, name="bar30", daemon=True)
 
+    REINIT_AFTER = 5          # consecutive read errors before reopening the bus and resetting the sensor
+    REINIT_EVERY_S = 0.3      # at most this often
+
     def start(self) -> "Bar30Reader":
-        self.sensor.init()
+        self.sensor.init_with_retry()
         self._thread.start()
         return self
 
     def _run(self) -> None:
+        streak, last_reinit = 0, 0.0
         while not self._stop.is_set():
             try:
                 p, t = self.sensor.read()
-            except OSError as exc:      # I2C glitch: keep trying; the loop aborts if data goes stale
+            except (OSError, RuntimeError) as exc:   # I2C glitch: the mission aborts if data stays stale > 1 s
                 self.errors += 1
+                streak += 1
                 if self.errors in (1, 10, 100) or self.errors % 1000 == 0:
                     self.log(f"Bar30 I2C error #{self.errors}: {exc}")
+                now = time.monotonic()
+                if streak >= self.REINIT_AFTER and now - last_reinit >= self.REINIT_EVERY_S:
+                    last_reinit = now
+                    try:
+                        self.sensor.reopen()
+                        self.sensor.init()      # model is already known: only reset + PROM
+                        self.reconnects += 1
+                        self.log(f"Bar30 reconnected after {streak} failed reads (reconnect #{self.reconnects})")
+                        streak = 0
+                    except (OSError, RuntimeError) as exc2:
+                        if self.reconnects == 0 or streak % 50 == 0:
+                            self.log(f"Bar30 reconnect failed: {exc2}")
                 time.sleep(0.01)
                 continue
+            streak = 0
             with self._lock:
                 self._sample = (p, t, time.monotonic())
 

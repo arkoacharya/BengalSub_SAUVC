@@ -44,6 +44,7 @@ class SimVehicle:
         self.heading_target = None   # set by send_heading_target (ALT_HOLD)
         self._ap_i = 0.0             # "ArduSub" depth integrator
         self.sent_z = []             # vertical commands we were sent, for tests
+        self.roll_offset = 0.0       # natural roll of the vehicle at rest, deg
 
     def connect(self, timeout: float = 0) -> None:
         pass
@@ -77,7 +78,7 @@ class SimVehicle:
         s.yaw_rate += (target_rate - s.yaw_rate) * min(1.0, dt / self.yaw_tau)
         s.heading = (s.heading + s.yaw_rate * dt) % 360.0
         self.x += fwd * 0.8 * dt
-        s.roll = self.rng.gauss(0, 1)
+        s.roll = self.roll_offset + self.rng.gauss(0, 1)
         s.pitch = self.rng.gauss(0, 1)
         if self.alive:
             s.hb_t = s.depth_t = s.att_t = now

@@ -18,3 +18,9 @@ logs/
 # Local overrides and secrets: never commit
 config.local.toml
 .env
+
+# Web panel switches (forwarding on/off)
+panel_state.json
+
+# Web panel live status files
+.panel_run/
