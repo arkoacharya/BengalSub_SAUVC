@@ -201,6 +201,10 @@ button small { display: block; font: 500 10.5px var(--mono); color: var(--dim); 
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
 .tabs button { padding: 7px 12px; border-radius: 999px; font: 700 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; background: transparent; border-color: var(--line); color: var(--dim); }
 .tabs button.on { color: #001018; background: var(--sonar); border-color: var(--sonar); }
+.tabs.missions button { font-size: 13px; padding: 9px 16px; }
+.tabs.missions button small { display: block; font-size: 10px; letter-spacing: 0; text-transform: none; opacity: .8; }
+.tabs.missions button.on { background: var(--kelp); border-color: var(--kelp); color: #00140c; }
+.tabs.missions button.on small { color: #00140c; opacity: .75; }
 .tabs button .n { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; background: var(--amber); color: #1d1200; font-size: 10px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
 .fields[hidden] { display: none; }
@@ -342,6 +346,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 
 <section class="card" style="margin-top:16px">
   <div class="card-h"><span class="label">Mission values</span><span class="label" id="loc"></span></div>
+  <div class="tabs missions" id="missions"></div>
   <div class="tabs" id="tabs"></div>
   <form id="form" autocomplete="off"><fieldset id="fs"></fieldset>
     <div class="formbar">
@@ -350,7 +355,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
       <span id="formmsg"></span>
     </div>
   </form>
-  <p class="note">Saved values live in config.local.toml on the Pi and override config.toml, also for run_mission.py and
+  <p class="note">MISSION 1 and MISSION 2 keep their own values (missions/ on the Pi). RUN runs the selected one.
+    Its values are copied to config.local.toml, which overrides config.toml, also for run_mission.py and
     bench_test.py in a terminal. Amber = differs from config.toml. RUN saves them too.</p>
 </section>
 
@@ -362,7 +368,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 <div class="dock"><button id="kill2">KILL</button></div>
 
 <script>
-const STEPS = ["COUNTDOWN", "ARM", "DESCEND", "FORWARD1", "STOP1", "TURN", "FORWARD2", "STOP2", "DONE"];
+const STEPS = ["COUNTDOWN", "ARM", "DESCEND", "FORWARD1", "STOP1", "TURN", "FORWARD2", "STOP2", "SURFACE", "DONE"];
 const $ = (id) => document.getElementById(id);
 let running = false, lastLogKey = "", params = null, tab = 0, firstLogs = true;
 let depthTarget = 0.45, depthMax = 1.0;
@@ -401,8 +407,9 @@ const deg3 = (v) => String(((Math.round(v) % 360) + 360) % 360).padStart(3, "0")
 function msg(t, err) { $("formmsg").textContent = t; $("formmsg").className = err ? "err" : "ok"; }
 
 /* ---------- mission values ---------- */
+let dirty = false;
 function renderParams(p) {
-  params = p;
+  params = p; dirty = false;
   const fs = $("fs"); fs.innerHTML = "";
   p.groups.forEach((g, gi) => {
     const pane = document.createElement("div");
@@ -422,14 +429,28 @@ function renderParams(p) {
         input.classList.toggle("changed", ch);
         f.querySelector(".base").textContent = ch ? `config.toml: ${q.base}` : "";
       };
-      input.addEventListener("input", () => { mark(); renderTabs(); msg("unsaved changes"); $("formmsg").className = ""; readLimits(); });
+      input.addEventListener("input", () => { dirty = true; mark(); renderTabs(); msg("unsaved changes"); $("formmsg").className = ""; readLimits(); });
       mark(); pane.append(f);
     }
     fs.append(pane);
   });
-  renderTabs(); readLimits(); syncSliders();
-  $("loc").textContent = p.has_local ? "panel values active" : "config.toml values";
+  renderMissions(); renderTabs(); readLimits(); syncSliders();
+  $("loc").textContent = `mission ${p.mission} · ` + (p.has_local ? "panel values" : "config.toml values");
   if (p.error) msg(p.error, true);
+}
+function renderMissions() {
+  const box = $("missions"); box.innerHTML = "";
+  for (const mi of params.missions || []) {
+    const b = document.createElement("button"); b.type = "button"; b.className = mi.n === params.mission ? "on" : "";
+    b.textContent = mi.label;
+    const sm = document.createElement("small"); sm.textContent = mi.end; b.append(sm);
+    b.onclick = async () => {
+      if (mi.n === params.mission) return;
+      if (dirty && !confirm("Unsaved changes will be lost. Switch mission?")) return;
+      try { renderParams((await api("/api/mission", { n: mi.n })).params); msg(`mission ${mi.n} selected`); } catch (err) { msg(err.message, true); }
+    };
+    box.append(b);
+  }
 }
 function renderTabs() {
   if (!params) return;
@@ -456,7 +477,7 @@ $("form").addEventListener("submit", async (e) => {
   try { renderParams((await api("/api/params", { values: values() })).params); msg("saved"); } catch (err) { msg(err.message, true); }
 });
 $("reset").onclick = async () => {
-  try { renderParams((await api("/api/params/reset", {})).params); msg("back to config.toml"); } catch (err) { msg(err.message, true); }
+  try { renderParams((await api("/api/params/reset", {})).params); msg("back to config.toml (ending kept)"); } catch (err) { msg(err.message, true); }
 };
 
 /* ---------- actions ---------- */

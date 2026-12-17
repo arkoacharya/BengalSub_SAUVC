@@ -11,7 +11,8 @@ Software for the BengalSub AUV. One **Raspberry Pi 4** runs everything:
 
 Right now it runs the qualification / video run:
 
-    surface -> descend to 0.45 m -> 15 s forward -> stop -> 180 deg clockwise turn -> 15 s forward -> stop -> disarm (floats up)
+    surface -> descend to 0.45 m -> 15 s forward -> 0.2 s stop -> fast 180 deg clockwise turn
+            -> 15 s forward -> 0.2 s stop -> back up to the start depth -> disarm
 
 ## How control is split
 
@@ -31,10 +32,21 @@ constant push down to cancel positive buoyancy; set it to roughly the average
 
 **Heading straightening:** at arming the current Pixhawk heading is locked and
 held on both legs, so the vehicle drives straight even if one thruster is
-stronger or the water pushes it. For the turn, the heading setpoint sweeps
-180 deg clockwise at `turn_rate_dps`, with `rate_ff` feeding the turn rate
-forward. The sweep waits if the vehicle falls more than 45 deg behind, so the
-turn can never flip direction.
+stronger or the water pushes it. Heading hold never switches off between arming
+and disarming, stops and turn included. The return heading is calculated as
+base heading + 180 deg, not taken from wherever the current left the bow. For
+the turn, the heading setpoint sweeps 180 deg clockwise at `turn_rate_dps`,
+with `rate_ff` feeding the turn rate forward and the yaw cap raised to
+`turn_max_out`. The sweep waits if the vehicle falls more than 45 deg behind,
+so the turn can never flip direction. The turn ends once the heading is within
+`tolerance_deg` and the yaw rate is below `turn_exit_rate_dps` for
+`turn_settle_s`; if it overshoots, the heading loop swings it back first. The
+stops before and after the turn are only `stop_s` / `final_stop_s` (0.2 s), so
+the current has little time to push the vehicle off line.
+
+**End of run:** the depth target ramps back up to the depth measured at arming
+(`surface_rate_mps`), heading still held. Once within `surface_tolerance_m` of
+it (or after `surface_timeout_s`) the vehicle disarms.
 
 The Bar30 driver (`auv/bar30.py`) reads the sensor in a background thread, so
 the control loop never waits on I2C. If readings stop for more than 1 s, the
@@ -232,12 +244,18 @@ address, and shows the panel's console with the run output. Open
 `http://<pi-address>:8080` on a laptop or phone on the same network:
 
 * **Mission values**: legs, forward power, turn angle/direction/rate, target
-  depth, countdown, timeouts, both PIDs. Saved to `config.local.toml`
-  (git-ignored), which overrides `config.toml` here and for `run_mission.py` /
-  `bench_test.py` in a terminal. **Reset to config.toml** deletes it.
+  depth, countdown, timeouts, both PIDs, and the ending. Two missions,
+  **MISSION 1** (starts as "come up at the end") and **MISSION 2** (starts as
+  "hold depth and heading for `hold_s`, then disarm"), each keep their own
+  values in `missions/mission1.toml` / `mission2.toml` (git-ignored). The
+  selected one is copied to `config.local.toml`, which overrides `config.toml`
+  here and for `run_mission.py` / `bench_test.py` in a terminal. **Reset**
+  puts the selected mission back to `config.toml` but keeps its ending.
 * **RUN** (press twice to confirm): saves the values, zeroes the depth at once
   (vehicle floating at the surface, Bar30 just under water), counts down
-  `start_delay_s`, arms and runs. Pressing RUN is the GO.
+  `start_delay_s`, arms and runs. Pressing RUN is the GO. The heading is
+  locked the moment the run is confirmed, so point the vehicle at the gate
+  first; it is held from arming on, through the descent.
 * **SIM RUN**: the same mission against the simulator in real time. Nothing arms.
 * **ArduSub mode**: STABILIZE (ArduSub keeps roll/pitch level) or MANUAL (no
   levelling; the Pi's depth and heading PIDs still run). If STABILIZE fights a
@@ -316,7 +334,8 @@ mode. Open the CSV in a spreadsheet to tune.
 2. Depth tuning (`[depth]` in `config.toml`): raise `kp` until it oscillates,
    back off about 40 %, add `kd` to damp, then a little `ki`. Set `hover_bias`.
 3. Heading: same procedure with `[heading]`. Then tune `rate_ff` until the turn
-   tracks the sweep without lagging, or lower `turn_rate_dps`.
+   tracks the sweep without lagging. If the turn overshoots a lot, lower
+   `turn_max_out`; if it creeps into the goal, raise it.
 4. Measure how far the vehicle goes in 15 s at your `forward_power`. The gate
    is about 10 m out: the first leg must take the vehicle fully through it, and
    the turn must not hit the gate or the far wall.

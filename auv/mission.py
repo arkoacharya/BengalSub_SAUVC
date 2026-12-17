@@ -1,14 +1,27 @@
 """Timed qualification run as a small state machine.
 
-    COUNTDOWN -> ARM -> DESCEND -> FORWARD1 -> STOP1 -> TURN -> FORWARD2 -> STOP2 -> DONE
-                  any state, any safety fault ----------------------------------> ABORT
+    COUNTDOWN -> ARM -> DESCEND -> FORWARD1 -> STOP1 -> TURN -> FORWARD2 -> STOP2 -> SURFACE -> DONE
+                                                                                 `-> HOLD ----`
+                  any state, any safety fault ---------------------------------------------> ABORT
 
-Depth hold and heading hold run in every state after ARM. Each state only
-changes the forward thrust or the heading setpoint. With the default
+The heading is captured when the run is confirmed (GO / RUN), before the
+countdown, and held from arming on: during the descent too. mission.end_action
+picks the ending: "surface" comes back up to the start depth, "hold" keeps the
+depth and heading with no forward thrust for mission.hold_s; both then disarm.
+
+Depth hold and heading hold run in every state after ARM, without a gap. Each
+state only changes the forward thrust, the heading setpoint or the depth target.
+The return heading is calculated, not measured: base heading (locked at arming)
++/- turn_deg. STOP1 and STOP2 are short (fractions of a second) so the current
+has little time to push the vehicle off line. TURN ends as soon as the heading
+is inside the tolerance band and the vehicle is no longer spinning; an
+overshoot is pulled back by the same heading loop before FORWARD2 starts, and
+that loop keeps holding the calculated heading for the whole return leg.
+SURFACE ramps the depth target back up to the depth at arming, then disarms. With the default
 "autopilot" modes, ArduSub (ALT_HOLD) closes both loops and we send it the
 ramped depth target and the heading target every tick; in "companion" mode the
-PIDs in control.py close them here. DONE and ABORT both
-cut thrust and disarm; the vehicle is positively buoyant and floats up.
+PIDs in control.py close them here. ABORT cuts thrust
+and disarms at once; the vehicle is positively buoyant and floats up.
 """
 from __future__ import annotations
 
@@ -37,6 +50,8 @@ class QualificationMission:
         self.live = None              # LiveTuning: thrust values changed from the web panel mid-run
         self._live_n = 0
         self.base_heading = None
+        self.return_heading = None    # base_heading +/- turn_deg, held on the return leg
+        self.start_depth = 0.0        # depth at arming: SURFACE comes back up to it
         self.settle_since = None
         self.fwd = 0.0
         self.vert = 0.0           # last vertical command (+ = down), for the panel
@@ -88,11 +103,24 @@ class QualificationMission:
             return "mission timeout"
         return None
 
+    def _finish(self, now: float, msg: str) -> str:
+        self._enter("DONE", now)
+        self.log(msg)
+        self.fwd = self.vert = 0.0
+        self.v.disarm()
+        return self.state
+
     # ------------------------------------------------------------------
     def step(self, now: float) -> str:
         """Run one control tick. Returns the current state."""
         if self.t0 is None:
             self.t0 = self.state_t = self.last_t = now
+            s0 = self.v.state
+            if self.base_heading is not None:
+                self.log(f"holding the heading captured at confirm: {self.base_heading:.1f} deg")
+            elif s0.att_t and now - s0.att_t <= self.cfg.safety.sensor_timeout_s:
+                self.base_heading = s0.heading
+                self.log(f"heading captured at GO: {s0.heading:.1f} deg")
             self.log(f"GO received. Arming in {self.cfg.mission.start_delay_s:.0f}s. "
                      f"Kill: Ctrl-C or `touch {self.cfg.safety.kill_file}`")
         if self.state in FINISHED:
@@ -133,15 +161,17 @@ class QualificationMission:
                 self.abort("arming refused by autopilot (check its pre-arm messages)", now)
                 return self.state
             self.arm_t = now
-            self.base_heading = s.heading
-            self.heading.hold(s.heading)
-            self.depth.reset(max(0.0, s.depth))
+            if self.base_heading is None:      # no attitude at GO: take it now
+                self.base_heading = s.heading
+            self.heading.hold(self.base_heading)
+            self.start_depth = max(0.0, s.depth)
+            self.depth.reset(self.start_depth)
             if self.cfg.surface_run:
-                self.log(f"armed. base heading {s.heading:.1f} deg, surface run: no descent, "
+                self.log(f"armed. holding heading {self.base_heading:.1f} deg (now {s.heading:.1f}), surface run: no descent, "
                          "vertical thrusters neutral")
                 self._enter("FORWARD1", now)
             else:
-                self.log(f"armed. base heading {s.heading:.1f} deg, target depth {self.depth.target:.2f} m")
+                self.log(f"armed. holding heading {self.base_heading:.1f} deg (now {s.heading:.1f}), target depth {self.depth.target:.2f} m")
                 self._enter("DESCEND", now)
             return self.state
 
@@ -169,14 +199,29 @@ class QualificationMission:
                 self._enter("FORWARD2", now)
             elif elapsed >= m.stop_s:
                 sign = 1.0 if m.turn_direction == "cw" else -1.0
-                goal = self.heading.turn_by(sign * m.turn_deg, m.turn_rate_dps)
-                self.log(f"turning {m.turn_direction} to {goal:.1f} deg")
+                # The return heading is calculated from the heading locked at arming, not from
+                # wherever the current pushed the bow during the run: hold() puts the setpoint
+                # back on the base heading, then the sweep forces the turn direction.
+                self.heading.hold(self.base_heading)
+                self.return_heading = self.heading.turn_by(sign * m.turn_deg, m.turn_rate_dps)
+                self.log(f"turning {m.turn_direction} to {self.return_heading:.1f} deg "
+                         f"(base {self.base_heading:.1f} deg, now {s.heading:.1f} deg)")
+                self.heading.turning = True
                 self._enter("TURN", now)
 
         elif self.state == "TURN":
-            if self.heading.at_goal(s.heading):
-                self.settle_since = self.settle_since or now
+            # Done when inside the band AND not still spinning: a vehicle passing through the
+            # band at speed would overshoot, so the heading loop pulls it back first.
+            if (self.heading.at_goal(s.heading)
+                    and abs(s.yaw_rate) <= m.turn_exit_rate_dps):
+                self.settle_since = self.settle_since if self.settle_since is not None else now
                 if now - self.settle_since >= m.turn_settle_s:
+                    err = wrap180(self.return_heading - s.heading)
+                    self.log(f"turn done in {elapsed:.1f}s, heading error {err:+.1f} deg")
+                    # Integrator built while braking the turn would push the bow off the
+                    # return heading; start the leg clean (it rebuilds for the current).
+                    self.heading.pid.reset()
+                    self.heading.turning = False
                     self._enter("FORWARD2", now)
             else:
                 self.settle_since = None
@@ -185,6 +230,7 @@ class QualificationMission:
                 err = wrap180(self.heading.setpoint - s.heading)
                 # The heading loop keeps chasing the turn goal during FORWARD2.
                 self.log(f"turn timeout, heading error {err:.1f} deg; continuing")
+                self.heading.turning = False
                 self._enter("FORWARD2", now)
 
         elif self.state == "FORWARD2":
@@ -194,10 +240,26 @@ class QualificationMission:
 
         elif self.state == "STOP2":
             if elapsed >= m.final_stop_s:
-                self._enter("DONE", now)
-                self.log("run complete; disarming (vehicle floats up)")
-                self.v.disarm()
-                return self.state
+                if m.end_action == "hold":
+                    self.log(f"run complete; holding depth and heading for {m.hold_s:.1f}s")
+                    self._enter("HOLD", now)
+                elif self.cfg.surface_run:
+                    return self._finish(now, "run complete; disarming")
+                else:
+                    self.depth.surface(self.start_depth, m.surface_rate_mps)
+                    self.log(f"run complete; coming up to the start depth {self.start_depth:.2f} m")
+                    self._enter("SURFACE", now)
+
+        elif self.state == "HOLD":
+            if elapsed >= m.hold_s:
+                return self._finish(now, f"held {m.hold_s:.1f}s; disarming")
+
+        elif self.state == "SURFACE":
+            if s.depth <= self.start_depth + m.surface_tolerance_m:
+                return self._finish(now, f"back at {s.depth:.2f} m; disarming")
+            if elapsed >= m.surface_timeout_s:
+                return self._finish(now, f"surface timeout at {s.depth:.2f} m; "
+                                         "disarming (vehicle floats up)")
 
         if self.cfg.surface_run:
             vert = 0.0     # surface run: vertical thrusters neutral, the vehicle floats

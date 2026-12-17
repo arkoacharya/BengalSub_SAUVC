@@ -109,6 +109,15 @@ def _run(args, cfg, rl, log, publish, outcome) -> int:
     vehicle.connect()
     if vehicle.state.armed:
         log("Vehicle is already armed. Disarm it first."); return 2
+    # Lock the heading now, the moment the run is confirmed (panel CONFIRM / start of the
+    # script), so pointing the vehicle at the gate before pressing it is what counts.
+    t_end = clock_fn() + 1.5
+    while not vehicle.state.att_t and clock_fn() < t_end:
+        vehicle.poll()
+        sleep_fn(0.02)
+    confirm_heading = vehicle.state.heading if vehicle.state.att_t else None
+    if confirm_heading is not None:
+        log(f"heading locked at confirm: {confirm_heading:.1f} deg (held from arming, descent included)")
 
     if not args.sim and not args.no_prompt:
         input("Vehicle floating AT THE SURFACE, Bar30 just under water? Press Enter to zero depth...")
@@ -125,7 +134,8 @@ def _run(args, cfg, rl, log, publish, outcome) -> int:
     log(f"control: ArduSub mode {cfg.flight_mode}, Bar30 via {cfg.depth.source}, depth hold by {cfg.depth.mode}, "
         f"heading hold by {cfg.heading.mode}")
     log(f"plan: depth {'0 (SURFACE RUN, no descent)' if cfg.surface_run else str(cfg.depth.target_m) + ' m'}, fwd {m.forward1_s}s @ {m.forward_power}, "
-        f"stop {m.stop_s}s, turn {m.turn_deg} {m.turn_direction}, fwd {m.forward2_s}s, "
+        f"stop {m.stop_s}s, turn {m.turn_deg} {m.turn_direction}, fwd {m.forward2_s}s, stop {m.final_stop_s}s, "
+        f"{'hold ' + format(m.hold_s, 'g') + 's' if m.end_action == 'hold' else ('disarm' if cfg.surface_run else 'surface')}, "
         f"timeout {m.mission_timeout_s}s")
 
     if not args.sim and not args.no_prompt:
@@ -135,6 +145,8 @@ def _run(args, cfg, rl, log, publish, outcome) -> int:
 
     csv_path = rl.path("telemetry.csv")
     mission = QualificationMission(cfg, vehicle, log=log, csv_path=csv_path)
+    if confirm_heading is not None and args.no_prompt:
+        mission.base_heading = confirm_heading      # panel: CONFIRM is the GO
     if args.live_file:
         from auv.live import LiveTuning
         mission.live = LiveTuning(args.live_file, log=log)

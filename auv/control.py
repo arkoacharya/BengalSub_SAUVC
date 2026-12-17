@@ -59,15 +59,18 @@ class PID:
     def reset(self) -> None:
         self.integral = 0.0
 
-    def update(self, error: float, rate: float, dt: float, bias: float = 0.0) -> float:
-        """error = setpoint - measurement; rate = d(measurement)/dt."""
+    def update(self, error: float, rate: float, dt: float, bias: float = 0.0,
+               max_out: float | None = None) -> float:
+        """error = setpoint - measurement; rate = d(measurement)/dt.
+        max_out, if given, replaces the output clamp for this tick."""
+        lim = self.max_out if max_out is None else max_out
         p = self.kp * error
         d = -self.kd * rate
         unsat = bias + p + self.integral + d
         # Anti-windup: only integrate when not saturated, or when it would help unsaturate.
-        if abs(unsat) < self.max_out or (unsat > 0) != (error > 0):
+        if abs(unsat) < lim or (unsat > 0) != (error > 0):
             self.integral = clamp(self.integral + self.ki * error * dt, -self.i_limit, self.i_limit)
-        return clamp(bias + p + self.integral + d, -self.max_out, self.max_out)
+        return clamp(bias + p + self.integral + d, -lim, lim)
 
 
 class DepthController:
@@ -78,6 +81,7 @@ class DepthController:
         self.cfg = cfg
         self.pid = PID(cfg.kp, cfg.ki, cfg.kd, cfg.i_limit, cfg.max_out)
         self.target = cfg.target_m
+        self.rate = cfg.descent_rate_mps    # setpoint ramp speed, m/s (surface() changes it)
         self.setpoint: float | None = None
         self.reached = False      # True once the vehicle first got within tolerance of the target
 
@@ -85,6 +89,10 @@ class DepthController:
         self.pid.reset()
         self.setpoint = current_depth
         self.reached = False
+
+    def surface(self, depth: float, rate_mps: float) -> None:
+        """End of the run: ramp the setpoint back up to `depth` (the start depth) at rate_mps."""
+        self.target, self.rate, self.reached = depth, rate_mps, True
 
     def at_depth(self, depth: float) -> bool:
         return (self.setpoint is not None and abs(self.setpoint - self.target) < 1e-6
@@ -94,7 +102,7 @@ class DepthController:
         """Move the ramped setpoint one tick toward the target. Returns the setpoint."""
         if self.setpoint is None:
             self.reset(depth)
-        step = self.cfg.descent_rate_mps * dt
+        step = self.rate * dt
         self.setpoint += clamp(self.target - self.setpoint, -step, step)
         return self.setpoint
 
@@ -124,6 +132,7 @@ class HeadingController:
         self._goal: float | None = None      # final heading of a sweep
         self._remaining = 0.0                # signed degrees left to sweep
         self._rate = 0.0
+        self.turning = False                 # set by the mission during TURN: allows turn_max_out
 
     def hold(self, heading: float) -> None:
         self.setpoint = wrap360(heading)
@@ -173,5 +182,6 @@ class HeadingController:
         sp_rate = self.advance(heading, dt)
         # D acts on (vehicle rate - setpoint rate); rate_ff feeds the sweep rate forward
         # so the vehicle turns at the sweep rate without needing a big lag error.
+        lim = max(self.pid.max_out, self.cfg.turn_max_out) if self.turning else None
         return self.pid.update(self.error(heading), yaw_rate_dps - sp_rate, dt,
-                               bias=self.cfg.rate_ff * sp_rate)
+                               bias=self.cfg.rate_ff * sp_rate, max_out=lim)
