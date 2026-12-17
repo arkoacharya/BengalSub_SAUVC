@@ -99,6 +99,38 @@ class TestMission(unittest.TestCase):
         self.assertFalse(v.state.armed)
         self.assertTrue(any("back at" in line for line in logs))
 
+    def test_hold_at_end(self):
+        cfg, clock, v, m = make()
+        cfg.mission.end_action = "hold"
+        cfg.mission.hold_s = 8.0
+        cfg.validate()
+        trace = run_with_hook(cfg, clock, v, m)
+        self.assertEqual(m.state, "DONE", m.reason)
+        states = [st for _, st, *_ in trace]
+        self.assertNotIn("SURFACE", states)
+        hold = [(t, d, h) for t, st, d, h, a in trace if st == "HOLD"]
+        self.assertAlmostEqual(hold[-1][0] - hold[0][0], 8.0, delta=0.15)
+        self.assertLess(max(abs(d - cfg.depth.target_m) for _, d, _ in hold), 0.1)       # stays down
+        self.assertLess(max(abs(wrap180(h - m.return_heading)) for *_, h in hold), 10)  # and pointed
+        self.assertFalse(v.state.armed)
+        cfg.mission.hold_s = 200.0
+        with self.assertRaises(ValueError):
+            cfg.validate()                     # mission timeout must cover the hold
+
+    def test_heading_captured_at_go_held_in_descent(self):
+        # someone turns the vehicle 40 deg during the countdown: it comes back to the GO heading
+        cfg, clock, v, m = make()
+
+        def hook(t, st):
+            if st == "COUNTDOWN" and t > 5 and not getattr(m, "_twisted", False):
+                v.state.heading = (v.state.heading + 40) % 360
+                m._twisted = True
+        trace = run_with_hook(cfg, clock, v, m, hook)
+        self.assertEqual(m.state, "DONE", m.reason)
+        self.assertAlmostEqual(m.base_heading, 37.0, delta=1)                  # the heading at GO
+        end_of_descent = [h for t, st, d, h, a in trace if st == "DESCEND"][-1]
+        self.assertLess(abs(wrap180(end_of_descent - 37.0)), 6)
+
     def test_return_heading_is_calculated_from_base(self):
         # the current has swung the bow 20 deg when the turn starts: goal is still base + 180
         cfg, clock, v, m = make()

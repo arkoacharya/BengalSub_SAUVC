@@ -244,12 +244,18 @@ address, and shows the panel's console with the run output. Open
 `http://<pi-address>:8080` on a laptop or phone on the same network:
 
 * **Mission values**: legs, forward power, turn angle/direction/rate, target
-  depth, countdown, timeouts, both PIDs. Saved to `config.local.toml`
-  (git-ignored), which overrides `config.toml` here and for `run_mission.py` /
-  `bench_test.py` in a terminal. **Reset to config.toml** deletes it.
+  depth, countdown, timeouts, both PIDs, and the ending. Two missions,
+  **MISSION 1** (starts as "come up at the end") and **MISSION 2** (starts as
+  "hold depth and heading for `hold_s`, then disarm"), each keep their own
+  values in `missions/mission1.toml` / `mission2.toml` (git-ignored). The
+  selected one is copied to `config.local.toml`, which overrides `config.toml`
+  here and for `run_mission.py` / `bench_test.py` in a terminal. **Reset**
+  puts the selected mission back to `config.toml` but keeps its ending.
 * **RUN** (press twice to confirm): saves the values, zeroes the depth at once
   (vehicle floating at the surface, Bar30 just under water), counts down
-  `start_delay_s`, arms and runs. Pressing RUN is the GO.
+  `start_delay_s`, arms and runs. Pressing RUN is the GO. The heading is
+  locked the moment the run is confirmed, so point the vehicle at the gate
+  first; it is held from arming on, through the descent.
 * **SIM RUN**: the same mission against the simulator in real time. Nothing arms.
 * **ArduSub mode**: STABILIZE (ArduSub keeps roll/pitch level) or MANUAL (no
   levelling; the Pi's depth and heading PIDs still run). If STABILIZE fights a

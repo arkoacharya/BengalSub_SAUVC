@@ -15,6 +15,7 @@ PRESSURE_MSGS = ("SCALED_PRESSURE", "SCALED_PRESSURE2", "SCALED_PRESSURE3")
 CONTROL_MODES = ("autopilot", "companion")
 FLIGHT_MODES = ("STABILIZE", "MANUAL")
 DEPTH_SOURCES = ("i2c", "mavlink")
+END_ACTIONS = ("surface", "hold")
 
 
 @dataclass
@@ -78,6 +79,8 @@ class MissionCfg:
     surface_rate_mps: float = 0.3
     surface_tolerance_m: float = 0.08
     surface_timeout_s: float = 10.0
+    end_action: str = "surface"
+    hold_s: float = 10.0
     mission_timeout_s: float = 100.0
 
 
@@ -149,8 +152,16 @@ class Config:
             raise ValueError("mission stop / settle times must be 0 or more")
         if m.turn_exit_rate_dps <= 0 or m.surface_rate_mps <= 0 or m.surface_tolerance_m <= 0:
             raise ValueError("mission.turn_exit_rate_dps, surface_rate_mps and surface_tolerance_m must be > 0")
+        if m.end_action not in END_ACTIONS:
+            raise ValueError(f"mission.end_action must be one of {END_ACTIONS}")
+        if m.hold_s < 0:
+            raise ValueError("mission.hold_s must be 0 or more")
+        end = m.hold_s if m.end_action == "hold" else m.surface_timeout_s
+        if m.mission_timeout_s < m.forward1_s + m.forward2_s + end:
+            raise ValueError(f"mission.mission_timeout_s ({m.mission_timeout_s:g} s, from arming) is too short "
+                             f"for the legs plus the end ({m.forward1_s + m.forward2_s + end:g} s and more): raise it")
         legs = (m.start_delay_s + m.descend_timeout_s + m.forward1_s + m.stop_s
-                + m.turn_timeout_s + m.forward2_s + m.final_stop_s + m.surface_timeout_s)
+                + m.turn_timeout_s + m.forward2_s + m.final_stop_s + end)
         if m.mission_timeout_s < m.forward1_s + m.forward2_s:
             raise ValueError("mission.mission_timeout_s is shorter than the two forward legs")
         if m.mission_timeout_s > legs + 60:

@@ -7,6 +7,10 @@ in a browser on the same network.
 
 * Values you save in the panel go to config.local.toml (git-ignored). They
   override config.toml for the panel, run_mission.py and tools/bench_test.py.
+* Two missions (MISSION 1 / MISSION 2) each keep their own values in
+  missions/mission1.toml and missions/mission2.toml (git-ignored). Picking a
+  mission copies its file to config.local.toml; SAVE writes both. Mission 1
+  starts with end_action "surface", mission 2 with "hold".
 * RUN starts run_mission.py --no-prompt as a separate process: it zeroes the
   depth at once (vehicle floating at the surface), counts down
   mission.start_delay_s, arms and runs.
@@ -54,6 +58,8 @@ LIVE_FILE = os.path.join(RUN_STATE_DIR, "live.json")
 STATE_FILE = os.path.join(ROOT, "panel_state.json")      # panel switches that survive a restart (git-ignored)
 RUN_DIR = re.compile(r"\d{8}_\d{6}_[a-z_]+(_\d+)?")
 HTML = os.path.join(ROOT, "web", "panel.html")
+MISSIONS_DIR = os.path.join(ROOT, "missions")
+MISSIONS = {1: {"end_action": "surface"}, 2: {"end_action": "hold"}}   # starting ending of each
 
 # (group, section, key, label, help). Everything else stays as in config.toml.
 PARAMS = [
@@ -65,6 +71,8 @@ PARAMS = [
     ("Mission", "mission", "turn_rate_dps", "Turn rate", "deg/s"),
     ("Mission", "mission", "flight_mode", "ArduSub mode (MANUAL = no levelling)", ""),
     ("Mission", "depth", "target_m", "Target depth (0 = stay at the surface)", "m"),
+    ("Mission", "mission", "end_action", "At the end: surface = come up, hold = stay at depth", ""),
+    ("Mission", "mission", "hold_s", "Hold position at the end for (end_action = hold)", "s"),
     ("Mission", "mission", "start_delay_s", "Countdown after RUN, before arming", "s"),
     ("Mission", "mission", "stop_s", "Stop between leg 1 and the turn", "s"),
     ("Mission", "mission", "final_stop_s", "Stop after leg 2, before coming up", "s"),
@@ -100,7 +108,7 @@ PARAMS = [
     ("Heading PID", "heading", "turn_max_out", "Yaw cap during the turn", "0..1"),
     ("Heading PID", "heading", "tolerance_deg", "Turn finished band", "deg"),
 ]
-CHOICES = {("mission", "turn_direction"): ["cw", "ccw"], ("mission", "flight_mode"): ["STABILIZE", "MANUAL"],
+CHOICES = {("mission", "end_action"): ["surface", "hold"], ("mission", "turn_direction"): ["cw", "ccw"], ("mission", "flight_mode"): ["STABILIZE", "MANUAL"],
            ("depth", "bar30_model"): ["auto", "30ba", "02ba"]}
 EDITABLE = {(s, k) for _, s, k, _, _ in PARAMS}
 
@@ -123,6 +131,63 @@ def read_overrides() -> dict:
     return read_toml(LOCAL) if os.path.exists(LOCAL) else {}
 
 
+def mission_path(n: int) -> str:
+    return os.path.join(MISSIONS_DIR, f"mission{n}.toml")
+
+
+def active_mission() -> int:
+    n = load_state().get("mission", 1)
+    return n if n in MISSIONS else 1
+
+
+def ensure_missions() -> None:
+    """First start: create both mission files from the values set so far, each with its ending."""
+    os.makedirs(MISSIONS_DIR, exist_ok=True)
+    current = read_overrides()
+    for n, start in MISSIONS.items():
+        if os.path.exists(mission_path(n)):
+            continue
+        ov = {s: dict(v) for s, v in current.items()}
+        ov.setdefault("mission", {}).update(start)
+        try:
+            build(read_toml(CONFIG), ov)
+        except ValueError:                       # e.g. a hold that needs a longer timeout
+            ov = {"mission": dict(start)}
+        write_overrides(mission_path(n), ov, header=f"# Mission {n}: values set in the web panel. "
+                                                     "They override config.toml.")
+    sync_local(active_mission())
+
+
+def sync_local(n: int) -> None:
+    """Make config.local.toml (what every tool reads) the values of mission n."""
+    ov = read_toml(mission_path(n)) if os.path.exists(mission_path(n)) else {}
+    if any(ov.values()):
+        write_overrides(LOCAL, ov)
+    elif os.path.exists(LOCAL):
+        os.remove(LOCAL)
+
+
+def select_mission(n: int) -> None:
+    if n not in MISSIONS:
+        raise ValueError(f"no mission {n}")
+    ensure_missions()
+    save_state(mission=n)
+    sync_local(n)
+
+
+def missions_view() -> list:
+    out = []
+    for n in MISSIONS:
+        try:
+            ov = read_toml(mission_path(n)) if os.path.exists(mission_path(n)) else {}
+            m = build(read_toml(CONFIG), ov).mission
+            end = f"holds {m.hold_s:g} s" if m.end_action == "hold" else "comes up"
+        except Exception:
+            end = "values invalid"
+        out.append({"n": n, "label": f"Mission {n}", "end": end})
+    return out
+
+
 def params_view() -> dict:
     base_raw = read_toml(CONFIG)
     base = build(base_raw)
@@ -142,7 +207,7 @@ def params_view() -> dict:
             "choices": CHOICES.get((sec, key)),
         })
     return {"groups": [{"name": g, "params": p} for g, p in groups.items()], "error": error,
-            "has_local": os.path.exists(LOCAL)}
+            "has_local": os.path.exists(LOCAL), "mission": active_mission(), "missions": missions_view()}
 
 
 def save_params(values: dict) -> None:
@@ -177,10 +242,26 @@ def save_params(values: dict) -> None:
             overrides.setdefault(sec, {})[key] = val
     overrides = {s: v for s, v in overrides.items() if v}
     build(base_raw, overrides)          # validate the combination; raises ValueError
-    if overrides:
-        write_overrides(LOCAL, overrides)
-    elif os.path.exists(LOCAL):
-        os.remove(LOCAL)
+    n = active_mission()
+    os.makedirs(MISSIONS_DIR, exist_ok=True)
+    write_overrides(mission_path(n), overrides, header=f"# Mission {n}: values set in the web panel. "
+                                                       "They override config.toml.")
+    sync_local(n)
+
+
+def reset_params() -> None:
+    """Back to config.toml for the active mission, keeping its ending (end_action, hold_s)."""
+    n = active_mission()
+    keep = {k: v for k, v in read_overrides().get("mission", {}).items() if k in ("end_action", "hold_s")}
+    ov = {"mission": keep} if keep else {}
+    try:
+        build(read_toml(CONFIG), ov)
+    except ValueError:
+        ov = {"mission": dict(MISSIONS[n])}
+    os.makedirs(MISSIONS_DIR, exist_ok=True)
+    write_overrides(mission_path(n), ov, header=f"# Mission {n}: values set in the web panel. "
+                                                "They override config.toml.")
+    sync_local(n)
 
 
 def kill_file() -> str:
@@ -694,8 +775,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/params/reset":
                 if RUNNER.running():
                     raise RuntimeError("cannot change values during a run")
-                if os.path.exists(LOCAL):
-                    os.remove(LOCAL)
+                reset_params()
+                return self._json({"ok": True, "params": params_view()})
+            if path == "/api/mission":
+                if RUNNER.running():
+                    raise RuntimeError("cannot switch missions during a run")
+                select_mission(int(body.get("n", 0)))
+                RUNNER.note(f"mission {active_mission()} selected")
                 return self._json({"ok": True, "params": params_view()})
             if path == "/api/run":
                 if RUNNER.running():
@@ -740,6 +826,10 @@ def main() -> int:
     global FORWARDER
     build(read_toml(CONFIG))   # fail now, loudly, if config.toml itself is broken
     os.makedirs(RUN_STATE_DIR, exist_ok=True)
+    try:
+        ensure_missions()
+    except Exception as exc:   # never stop the panel over the mission files
+        console(f"mission files: {exc}")
     FORWARDER = Forwarder()
     os.makedirs(LOG_DIR, exist_ok=True)
     httpd = ThreadingHTTPServer((a.host, a.port), Handler)

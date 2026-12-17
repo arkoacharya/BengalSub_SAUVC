@@ -102,6 +102,13 @@ final_stop_s = 0.2             # pause after leg 2, then SURFACE
 surface_rate_mps = 0.3         # ascent ramp speed
 surface_tolerance_m = 0.08     # "back up" when within this of the start depth
 surface_timeout_s = 10.0       # not up by then: disarm anyway (positively buoyant, floats up)
+# What happens after leg 2 (+ final_stop_s):
+# "surface": come back up to the start depth (above), then disarm.
+# "hold": stay at the target depth and heading, no forward thrust, for hold_s, then disarm.
+# The web panel keeps two missions (Mission 1 / Mission 2), each with its own values.
+end_action = "surface"
+hold_s = 10.0                  # used only with end_action = "hold"
+# mission_timeout_s (below) counts from arming and must cover the hold too.
 mission_timeout_s = 100.0      # hard stop for the whole run, from arming
 
 [safety]

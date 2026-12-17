@@ -17,6 +17,7 @@ logs/
 
 # Local overrides and secrets: never commit
 config.local.toml
+missions/
 .env
 
 # Web panel switches (forwarding on/off)

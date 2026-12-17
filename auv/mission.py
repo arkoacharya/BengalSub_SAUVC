@@ -1,7 +1,13 @@
 """Timed qualification run as a small state machine.
 
     COUNTDOWN -> ARM -> DESCEND -> FORWARD1 -> STOP1 -> TURN -> FORWARD2 -> STOP2 -> SURFACE -> DONE
+                                                                                 `-> HOLD ----`
                   any state, any safety fault ---------------------------------------------> ABORT
+
+The heading is captured when the run is confirmed (GO / RUN), before the
+countdown, and held from arming on: during the descent too. mission.end_action
+picks the ending: "surface" comes back up to the start depth, "hold" keeps the
+depth and heading with no forward thrust for mission.hold_s; both then disarm.
 
 Depth hold and heading hold run in every state after ARM, without a gap. Each
 state only changes the forward thrust, the heading setpoint or the depth target.
@@ -109,6 +115,12 @@ class QualificationMission:
         """Run one control tick. Returns the current state."""
         if self.t0 is None:
             self.t0 = self.state_t = self.last_t = now
+            s0 = self.v.state
+            if self.base_heading is not None:
+                self.log(f"holding the heading captured at confirm: {self.base_heading:.1f} deg")
+            elif s0.att_t and now - s0.att_t <= self.cfg.safety.sensor_timeout_s:
+                self.base_heading = s0.heading
+                self.log(f"heading captured at GO: {s0.heading:.1f} deg")
             self.log(f"GO received. Arming in {self.cfg.mission.start_delay_s:.0f}s. "
                      f"Kill: Ctrl-C or `touch {self.cfg.safety.kill_file}`")
         if self.state in FINISHED:
@@ -149,16 +161,17 @@ class QualificationMission:
                 self.abort("arming refused by autopilot (check its pre-arm messages)", now)
                 return self.state
             self.arm_t = now
-            self.base_heading = s.heading
-            self.heading.hold(s.heading)
+            if self.base_heading is None:      # no attitude at GO: take it now
+                self.base_heading = s.heading
+            self.heading.hold(self.base_heading)
             self.start_depth = max(0.0, s.depth)
             self.depth.reset(self.start_depth)
             if self.cfg.surface_run:
-                self.log(f"armed. base heading {s.heading:.1f} deg, surface run: no descent, "
+                self.log(f"armed. holding heading {self.base_heading:.1f} deg (now {s.heading:.1f}), surface run: no descent, "
                          "vertical thrusters neutral")
                 self._enter("FORWARD1", now)
             else:
-                self.log(f"armed. base heading {s.heading:.1f} deg, target depth {self.depth.target:.2f} m")
+                self.log(f"armed. holding heading {self.base_heading:.1f} deg (now {s.heading:.1f}), target depth {self.depth.target:.2f} m")
                 self._enter("DESCEND", now)
             return self.state
 
@@ -227,11 +240,19 @@ class QualificationMission:
 
         elif self.state == "STOP2":
             if elapsed >= m.final_stop_s:
-                if self.cfg.surface_run:
+                if m.end_action == "hold":
+                    self.log(f"run complete; holding depth and heading for {m.hold_s:.1f}s")
+                    self._enter("HOLD", now)
+                elif self.cfg.surface_run:
                     return self._finish(now, "run complete; disarming")
-                self.depth.surface(self.start_depth, m.surface_rate_mps)
-                self.log(f"run complete; coming up to the start depth {self.start_depth:.2f} m")
-                self._enter("SURFACE", now)
+                else:
+                    self.depth.surface(self.start_depth, m.surface_rate_mps)
+                    self.log(f"run complete; coming up to the start depth {self.start_depth:.2f} m")
+                    self._enter("SURFACE", now)
+
+        elif self.state == "HOLD":
+            if elapsed >= m.hold_s:
+                return self._finish(now, f"held {m.hold_s:.1f}s; disarming")
 
         elif self.state == "SURFACE":
             if s.depth <= self.start_depth + m.surface_tolerance_m:

@@ -16,9 +16,11 @@ class OverrideTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.local = os.path.join(self.tmp, "config.local.toml")
-        p = mock.patch.object(panel, "LOCAL", self.local)
-        p.start()
-        self.addCleanup(p.stop)
+        for name, val in (("LOCAL", self.local), ("MISSIONS_DIR", os.path.join(self.tmp, "missions")),
+                          ("STATE_FILE", os.path.join(self.tmp, "panel_state.json"))):
+            p = mock.patch.object(panel, name, val)
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_round_trip(self):
         write_overrides(self.local, {"mission": {"forward1_s": 7.5, "turn_direction": "ccw"},
@@ -42,6 +44,30 @@ class OverrideTests(unittest.TestCase):
         self.assertEqual(load(panel.CONFIG, self.local).mission.forward1_s, 5.0)
         panel.save_params({"mission.forward1_s": "15"})           # back to default -> file removed
         self.assertFalse(os.path.exists(self.local))
+
+    def test_two_missions_keep_their_own_values(self):
+        panel.save_params({"mission.forward1_s": "9"})            # before any mission file exists
+        panel.ensure_missions()                                    # both start from the values so far
+        self.assertEqual(panel.active_mission(), 1)
+        m1 = load(panel.CONFIG, self.local)
+        self.assertEqual((m1.mission.forward1_s, m1.mission.end_action), (9.0, "surface"))
+        panel.select_mission(2)
+        m2 = load(panel.CONFIG, self.local)
+        self.assertEqual((m2.mission.forward1_s, m2.mission.end_action), (9.0, "hold"))
+        panel.save_params({"mission.hold_s": "20", "mission.forward2_s": "12"})
+        panel.select_mission(1)
+        self.assertEqual(load(panel.CONFIG, self.local).mission.forward2_s, 15.0)   # mission 1 untouched
+        panel.select_mission(2)
+        m2 = load(panel.CONFIG, self.local)
+        self.assertEqual((m2.mission.hold_s, m2.mission.forward2_s), (20.0, 12.0))
+        panel.reset_params()                                       # back to config.toml, ending kept
+        m2 = load(panel.CONFIG, self.local)
+        self.assertEqual((m2.mission.end_action, m2.mission.hold_s, m2.mission.forward1_s), ("hold", 20.0, 15.0))
+        view = panel.params_view()
+        self.assertEqual(view["mission"], 2)
+        self.assertEqual([m["end"] for m in view["missions"]], ["comes up", "holds 20 s"])
+        with self.assertRaises(ValueError):
+            panel.save_params({"mission.hold_s": "500"})           # longer than the mission timeout
 
     def test_local_path_next_to_config(self):
         self.assertEqual(local_path("/x/y/config.toml"), "/x/y/config.local.toml")
